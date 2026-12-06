@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: crucible
+      POSTGRES_PASSWORD: crucible
+      POSTGRES_DB: crucible
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crucible"]
+      interval: 5s
+  api:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      CRUCIBLE_DB_URL: postgresql+psycopg2://crucible:crucible@db:5432/crucible
+      CRUCIBLE_API_KEY: ${CRUCIBLE_API_KEY:-}
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  pgdata:

@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+runs/
+logs/
+data/
+results/*.json
+!results/.gitkeep
+*.db
+web/node_modules/
+web/dist/
+.env
+wandb/
+logs_*.txt
