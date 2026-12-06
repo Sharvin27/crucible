@@ -29,7 +29,9 @@ class RewardModel(nn.Module):
         from peft import LoraConfig, get_peft_model
         from transformers import AutoModel
 
-        base = AutoModel.from_pretrained(name, torch_dtype=torch.bfloat16)
+        from crucible.models.policy import _dtype_kwarg
+
+        base = AutoModel.from_pretrained(name, **{_dtype_kwarg(): torch.bfloat16})
         base = get_peft_model(base, LoraConfig(r=lora_r, lora_alpha=2 * lora_r, target_modules=["q_proj", "v_proj"]))
         rm = cls(base, base.config.hidden_size)
         if torch.cuda.is_available():

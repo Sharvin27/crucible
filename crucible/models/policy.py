@@ -31,6 +31,14 @@ class LoRAConfig:
         "q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"])
 
 
+def _dtype_kwarg() -> str:
+    """transformers >= 4.56 renamed ``torch_dtype`` to ``dtype`` (the old name is removed in v5)."""
+    import transformers
+
+    major, minor = (int(x) for x in transformers.__version__.split(".")[:2])
+    return "dtype" if (major, minor) >= (4, 56) else "torch_dtype"
+
+
 def load_policy(model_name: str, lora: Optional[LoRAConfig] = None, dtype: str = "bfloat16",
                 gradient_checkpointing: bool = True, attn_impl: Optional[str] = None, adapter_path: str | None = None):
     import torch
@@ -39,7 +47,7 @@ def load_policy(model_name: str, lora: Optional[LoRAConfig] = None, dtype: str =
     tok = AutoTokenizer.from_pretrained(model_name)
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token
-    kwargs: dict[str, Any] = {"torch_dtype": getattr(torch, dtype)}
+    kwargs: dict[str, Any] = {_dtype_kwarg(): getattr(torch, dtype)}
     if attn_impl:
         kwargs["attn_implementation"] = attn_impl  # e.g. "flash_attention_2" on A100
     model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)

@@ -1,7 +1,5 @@
-# Sourced by the sbatch scripts. Runs a command inside the Crucible overlay with GPU support.
-ENV_DIR=$SCRATCH/crucible_env
-OVERLAY=$ENV_DIR/overlay-25GB-500K.ext3
-SIF=${CRUCIBLE_SIF:-/share/apps/images/cuda12.1.1-cudnn8.9.0-devel-ubuntu22.04.2.sif}
+# Sourced by the sbatch scripts: run a command in the crucible conda env from the repo root.
+REPO=${CRUCIBLE_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}
 in_env() {
-  singularity exec --nv --overlay "$OVERLAY":ro "$SIF" /bin/bash -c "source /ext3/env.sh && cd $HOME/crucible && $*"
+  bash -c "cd $REPO && source hpc/activate.sh && $*"
 }

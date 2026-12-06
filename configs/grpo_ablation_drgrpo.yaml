@@ -11,7 +11,7 @@ adv_scale: none
 clip_high: 0.2
 lora_r: 64
 lora_alpha: 128
-attn_impl: flash_attention_2
+attn_impl: sdpa
 eval_every: 25
 eval_tasks: 128
 run_name: ablation-drgrpo
