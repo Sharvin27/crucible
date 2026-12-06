@@ -2,7 +2,7 @@
 #SBATCH --job-name=crucible-eval
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48GB
-#SBATCH --gres=gpu:a100:1
+#SBATCH --gres=gpu:1
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/%x-%j.out
 # Usage: sbatch hpc/eval.sbatch <model> [adapter_dir] [tag]

@@ -5,7 +5,7 @@ steps: 300
 tasks_per_step: 32
 group_size: 8
 lr: 2.0e-5
-micro_batch_size: 8
+micro_batch_size: 4
 loss_agg: dr-grpo
 adv_scale: none
 clip_high: 0.2

@@ -20,8 +20,8 @@ Budget on 1× A100-80GB:
 | Baseline eval (4 envs × 200 tasks, greedy + pass@8) | ~0.5 h |
 | Teacher traces (32B-AWQ, 3k tasks × 4 samples) | ~3-5 h |
 | SFT (2 epochs) | ~1 h |
-| GRPO 300 steps (HF backend) | ~6-8 h |
-| GRPO 400 steps multi-env (vLLM backend) | ~8-10 h |
+| GRPO 300 steps (HF backend) | ~8-10 h |
+| GRPO 400 steps multi-env (vLLM backend) | ~10-12 h |
 
 Live dashboard from your laptop: run `crucible serve --port 8765` locally, then
 `ssh -R 8765:localhost:8765 <login-node>`, and set `export CRUCIBLE_SERVER=http://localhost:8765` in the sbatch

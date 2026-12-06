@@ -2,12 +2,12 @@
 #SBATCH --job-name=crucible-grpo
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=96GB
-#SBATCH --gres=gpu:a100:1
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=80GB
+#SBATCH --gres=gpu:1
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/%x-%j.out
-## On Torch you may also need:  #SBATCH --account=<your_account>   (check `sacctmgr show assoc user=$USER`)
+## Account/partition come from env: export SBATCH_ACCOUNT=<acct> SBATCH_PARTITION=c12m85-a100-1
 # Usage: sbatch hpc/train_grpo.sbatch configs/grpo_sql.yaml [key=value ...]
 set -euo pipefail
 mkdir -p logs
