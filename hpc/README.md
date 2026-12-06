@@ -13,7 +13,14 @@ bash hpc/pipeline.sh                        # full chain with dependencies
 squeue -u $USER; tail -f logs/crucible-grpo-*.out
 ```
 
-Budget on 1× A100-80GB:
+Configs are sized for `c12m85-a100-1` (12 vCPU, 85 GB RAM, 1x A100-40GB). Set account and partition once
+(in `~/.bashrc`); the sbatch scripts and `pipeline.sh` pick them up from these env vars:
+
+```bash
+export SBATCH_ACCOUNT=<your_account> SBATCH_PARTITION=c12m85-a100-1
+```
+
+Budget on 1x A100-40GB:
 
 | Stage | Wall-clock |
 |---|---|
