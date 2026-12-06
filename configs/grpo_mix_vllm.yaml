@@ -1,0 +1,26 @@
+# Multi-env agent (SQL + code repair + math + markets) with vLLM rollouts + LoRA hot-swap + TIS correction.
+# 1x A100-80GB: vLLM takes 35% of memory, trainer the rest. ~3-4x faster rollouts than HF generate.
+model: Qwen/Qwen2.5-3B-Instruct
+env_weights: {sql: 1.0, code: 1.0, math: 0.5, market: 0.5}
+adaptive_curriculum: true
+steps: 400
+tasks_per_step: 64
+group_size: 8
+max_new_tokens: 512
+max_seq_len: 6144
+lr: 1.0e-5
+micro_batch_size: 4
+clip_low: 0.2
+clip_high: 0.28
+kl_coef: 0.001
+loss_agg: token-mean
+tis_cap: 2.0
+lora_r: 64
+lora_alpha: 128
+attn_impl: flash_attention_2
+backend: vllm
+vllm_gpu_memory: 0.35
+eval_every: 25
+eval_tasks: 128
+save_every: 50
+output_dir: runs

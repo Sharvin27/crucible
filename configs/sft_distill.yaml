@@ -1,0 +1,10 @@
+# Rejection-sampling distillation: teacher traces (verified) -> LoRA SFT warm start for GRPO.
+model: Qwen/Qwen2.5-1.5B-Instruct
+data: data/sft_teacher.jsonl
+epochs: 2
+lr: 1.0e-4
+batch_size: 32
+micro_batch_size: 4
+max_seq_len: 4096
+lora_r: 64
+lora_alpha: 128

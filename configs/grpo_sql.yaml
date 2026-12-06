@@ -1,0 +1,28 @@
+# GRPO on the SQL analyst env. 1x A100-80GB, HF generate backend: ~6-8 h for 300 steps.
+model: Qwen/Qwen2.5-1.5B-Instruct
+env_weights: {sql: 1.0}
+adaptive_curriculum: true
+steps: 300
+tasks_per_step: 32
+group_size: 8
+max_new_tokens: 384
+max_seq_len: 4096
+temperature: 1.0
+lr: 2.0e-5
+warmup_steps: 10
+micro_batch_size: 8
+clip_low: 0.2
+clip_high: 0.28
+kl_coef: 0.0
+loss_agg: token-mean
+adv_scale: group
+dynamic_sampling: true
+lora_r: 64
+lora_alpha: 128
+attn_impl: flash_attention_2
+backend: hf
+gen_batch_size: 256
+eval_every: 25
+eval_tasks: 128
+save_every: 50
+output_dir: runs

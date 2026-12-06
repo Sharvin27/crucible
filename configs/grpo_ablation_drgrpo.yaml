@@ -1,0 +1,17 @@
+# Ablation: Dr. GRPO (no std scaling, constant-length normaliser) vs configs/grpo_sql.yaml
+model: Qwen/Qwen2.5-1.5B-Instruct
+env_weights: {sql: 1.0}
+steps: 300
+tasks_per_step: 32
+group_size: 8
+lr: 2.0e-5
+micro_batch_size: 8
+loss_agg: dr-grpo
+adv_scale: none
+clip_high: 0.2
+lora_r: 64
+lora_alpha: 128
+attn_impl: flash_attention_2
+eval_every: 25
+eval_tasks: 128
+run_name: ablation-drgrpo
