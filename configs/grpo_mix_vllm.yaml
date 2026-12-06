@@ -17,7 +17,7 @@ loss_agg: token-mean
 tis_cap: 2.0
 lora_r: 64
 lora_alpha: 128
-attn_impl: flash_attention_2
+attn_impl: sdpa
 backend: vllm
 vllm_gpu_memory: 0.4
 eval_every: 25

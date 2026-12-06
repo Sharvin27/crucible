@@ -19,7 +19,7 @@ adv_scale: group
 dynamic_sampling: true
 lora_r: 64
 lora_alpha: 128
-attn_impl: flash_attention_2
+attn_impl: sdpa
 backend: hf
 gen_batch_size: 128
 eval_every: 25

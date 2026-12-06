@@ -6,7 +6,7 @@ Check the partitions and GPU names (`sinfo`) and adjust `--gres` if needed.
 ```bash
 # on a login node
 git clone <your-fork> ~/crucible && cd ~/crucible
-bash hpc/setup_env.sh                       # ~20 min, once: overlay + conda + vllm + flash-attn + crucible
+bash hpc/setup_env.sh                       # ~15 min, once: miniforge + conda env (vllm, torch, peft) on $SCRATCH
 export HF_TOKEN=...                         # optional, for gated models
 sbatch hpc/eval.sbatch Qwen/Qwen2.5-1.5B-Instruct "" base   # sanity check: baseline numbers, ~30 min
 bash hpc/pipeline.sh                        # full chain with dependencies
