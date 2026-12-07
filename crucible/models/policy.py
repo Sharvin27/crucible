@@ -87,6 +87,22 @@ def truncate_at_stop(ids: List[int], tokenizer, stops: Sequence[str] = STOP_STRI
     return ids[:lo], True
 
 
+def _restore_stop(ids: List[int], lps: List[float], stop_reason, tokenizer) -> tuple[List[int], List[float]]:
+    """Newer vLLM trims the matched stop string's tokens from ``token_ids`` even with include_stop_str_in_output.
+    The env parser needs the closing tag, so re-append whatever part of the stop string is missing. Those few
+    tokens get NaN behaviour logprobs (TIS treats NaN as weight 1)."""
+    if not isinstance(stop_reason, str) or not stop_reason:
+        return ids, lps
+    text = tokenizer.decode(ids, skip_special_tokens=False)
+    if text.endswith(stop_reason):
+        return ids, lps
+    k = next((n for n in range(len(stop_reason) - 1, 0, -1) if text.endswith(stop_reason[:n])), 0)
+    extra = tokenizer(stop_reason[k:], add_special_tokens=False)["input_ids"]
+    if lps:
+        lps = lps + [float("nan")] * len(extra)
+    return ids + extra, lps
+
+
 class Generator:
     """Interface: batch of prompt token-id lists -> GenOutputs (stop strings honoured, eos appended)."""
 
@@ -184,6 +200,7 @@ class VLLMGenerator(Generator):
             if ids and ids[-1] == eos:
                 ids = ids[:-1]
             lps = [next(iter(d.values())).logprob for d in (o.logprobs or [])][: len(ids)]
+            ids, lps = _restore_stop(ids, lps, o.stop_reason, self.tok)
             outs.append(GenOutput(ids=ids + [eos], text=self.tok.decode(ids, skip_special_tokens=True),
                                   logprobs=(lps + [float("nan")]) if lps else None, finished=o.finish_reason == "stop"))
         return outs

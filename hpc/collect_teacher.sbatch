@@ -1,8 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=crucible-teacher
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=80GB
-#SBATCH --gres=gpu:1
+#SBATCH --gpus-per-node=1
+## same request as OOD Jupyter (heavier --mem/--cpus requests never finished booting on burst); the partition gives the whole node
 #SBATCH --time=08:00:00
 #SBATCH --output=logs/%x-%j.out
 # Serves a large open teacher with vLLM on the same A100, then rejection-samples verified traces.

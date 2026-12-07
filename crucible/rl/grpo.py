@@ -270,16 +270,39 @@ class GRPOTrainer:
         path = os.path.join(self.ckpt_dir, tag)
         self.model.save_pretrained(path)
         self.tok.save_pretrained(path)
+        torch.save({"step": self.step, "opt": self.opt.state_dict(), "sched": self.sched.state_dict()},
+                   os.path.join(path, "trainer_state.pt"))
         return path
+
+    def maybe_resume(self) -> int:
+        """Continue from this run's newest step_* checkpoint (a Slurm requeue keeps the job id, so the run name and
+        checkpoint dir are the same). Returns the step to continue after (0 = fresh start)."""
+        import glob
+        import re
+
+        states = sorted(glob.glob(os.path.join(self.ckpt_dir, "step_*", "trainer_state.pt")),
+                        key=lambda p: int(re.search(r"step_(\d+)", p).group(1)))
+        if not states or self.cfg.full_finetune:
+            return 0
+        from peft import load_peft_weights, set_peft_model_state_dict
+
+        path = os.path.dirname(states[-1])
+        set_peft_model_state_dict(self.model, load_peft_weights(path, device=str(self.device)))
+        st = torch.load(states[-1], map_location=self.device, weights_only=False)
+        self.opt.load_state_dict(st["opt"])
+        self.sched.load_state_dict(st["sched"])
+        log.info("resumed from %s (step %d)", path, st["step"])
+        return int(st["step"])
 
     # ---- main loop -----------------------------------------------------------------------------------------
     def train(self) -> None:
         cfg = self.cfg
+        start = self.maybe_resume()
         if cfg.backend == "vllm":  # vLLM starts from base weights; push the (possibly SFT-initialised) adapter
             self.gen.sync_weights(self.model, os.path.join(self.ckpt_dir, "_live"))
-        if cfg.eval_every:
+        if cfg.eval_every and start == 0:
             self.tracker.log(self.evaluate(), 0)
-        for self.step in range(1, cfg.steps + 1):
+        for self.step in range(start + 1, cfg.steps + 1):
             t0 = time.time()
             self.model.eval()
             trajs = self.collect()

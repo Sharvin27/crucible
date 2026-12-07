@@ -116,3 +116,50 @@ def test_ppo_learns_cartpole():
     _, returns = train_ppo(cfg)
     early, late = sum(returns[:20]) / 20, sum(returns[-20:]) / 20
     assert late > 2 * early and late > 60, (early, late)
+
+
+def test_restore_stop_reappends_trimmed_stop_string(tok):
+    import math
+
+    from crucible.models.policy import _restore_stop
+
+    ids = tok('<tool>{"a": 1}', add_special_tokens=False)["input_ids"]
+    out, lps = _restore_stop(ids, [0.0] * len(ids), "</tool>", tok)
+    assert tok.decode(out).endswith("<tool>{\"a\": 1}</tool>")
+    assert len(lps) == len(out) and math.isnan(lps[-1])
+    part = tok("<answer>4</ans", add_special_tokens=False)["input_ids"]  # partial stop kept by the engine
+    assert tok.decode(_restore_stop(part, [], "</answer>", tok)[0]) == "<answer>4</answer>"
+    full = tok("<answer>4</answer>", add_special_tokens=False)["input_ids"]
+    assert _restore_stop(full, [], "</answer>", tok)[0] == full  # already present: untouched
+    assert _restore_stop(ids, [], None, tok)[0] == ids  # eos / length stop: untouched
+
+
+def test_grpo_resumes_from_latest_checkpoint(tok, tmp_path):
+    pytest.importorskip("peft")
+    transformers = pytest.importorskip("transformers")
+    from peft import LoraConfig, get_peft_model
+
+    from crucible.rl.grpo import GRPOConfig, GRPOTrainer
+    from tests.conftest import ScriptedGenerator
+
+    def make(steps):
+        cfg_t = transformers.Qwen2Config(vocab_size=0x110004, hidden_size=16, intermediate_size=32, num_hidden_layers=1,
+                                         num_attention_heads=2, num_key_value_heads=1, tie_word_embeddings=True)
+        torch.manual_seed(0)
+        base = transformers.Qwen2ForCausalLM(cfg_t)
+        model = get_peft_model(base, LoraConfig(r=4, lora_alpha=8, target_modules=["q_proj", "v_proj"]))
+        cfg = GRPOConfig(env_weights={"math": 1.0}, steps=steps, tasks_per_step=2, group_size=2, micro_batch_size=2,
+                         save_every=1, eval_every=0, output_dir=str(tmp_path), run_name="resume-test",
+                         gradient_checkpointing=False, max_new_tokens=16)
+        gen = ScriptedGenerator(tok, ["<answer>1</answer>", "<answer>2</answer>"] * 50)
+        return GRPOTrainer(cfg, model=model, tokenizer=tok, generator=gen)
+
+    t1 = make(2)
+    t1.tok.save_pretrained = lambda path: None  # CharTokenizer has nothing to save
+    t1.train()
+    assert (tmp_path / "resume-test" / "checkpoints" / "step_2" / "trainer_state.pt").exists()
+    t2 = make(3)
+    t2.tok.save_pretrained = lambda path: None
+    assert t2.maybe_resume() == 2
+    lora_key = next(k for k in t1.model.state_dict() if "lora_B" in k)
+    assert torch.allclose(t1.model.state_dict()[lora_key], t2.model.state_dict()[lora_key])

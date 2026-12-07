@@ -1,10 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=crucible-grpo
-#SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=80GB
-#SBATCH --gres=gpu:1
+#SBATCH --gpus-per-node=1
+## same request as OOD Jupyter (heavier --mem/--cpus requests never finished booting on burst); the partition gives the whole node
 #SBATCH --time=24:00:00
 #SBATCH --output=logs/%x-%j.out
 ## Account/partition come from env: export SBATCH_ACCOUNT=<acct> SBATCH_PARTITION=c12m85-a100-1
