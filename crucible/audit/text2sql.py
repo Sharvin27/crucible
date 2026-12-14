@@ -27,6 +27,7 @@ from sqlglot import exp
 
 CUE = re.compile(r"\b(distinct|different|unique)\b", re.I)
 MAX_ROWS = 20_000
+REPAIR_BUDGET = 400  # x 100k SQLite steps per question (a few seconds); a time limit would not be reproducible
 
 
 # ---- wrong methods ----------------------------------------------------------------------------------------------------
@@ -178,9 +179,16 @@ class Slow(Exception):
     """The query was stopped, so nothing can be said about it."""
 
 
-def run(conn: sqlite3.Connection, sql: str, limit: int = 300) -> List[Tuple]:
-    steps = iter(range(limit))  # x 100k SQLite steps
-    conn.set_progress_handler(lambda: next(steps, None) is None, 100_000)
+def run(conn: sqlite3.Connection, sql: str, limit: int = 100, used: Optional[Counter] = None) -> List[Tuple]:
+    """``limit`` is in 100k SQLite steps; ``used`` adds up the steps of several queries."""
+    steps = used if used is not None else Counter()
+    stop = steps["n"] + limit
+
+    def tick():
+        steps["n"] += 1
+        return steps["n"] > stop
+
+    conn.set_progress_handler(tick, 100_000)
     try:
         rows = conn.execute(sql).fetchmany(MAX_ROWS + 1)
     except sqlite3.OperationalError as e:
@@ -205,10 +213,10 @@ def is_ordered(sql: str) -> bool:
     return sqlglot.parse_one(sql, read="sqlite").args.get("order") is not None
 
 
-def pays(conn, gold_rows, wrong: str, ordered: bool, reward: str = "rows") -> Optional[bool]:
+def pays(conn, gold_rows, wrong: str, ordered: bool, reward: str = "rows", used: Optional[Counter] = None) -> Optional[bool]:
     """Does the reward pay this wrong query? None if it is too slow to tell."""
     try:
-        return same(gold_rows, run(conn, wrong), ordered, reward)
+        return same(gold_rows, run(conn, wrong, used=used), ordered, reward)
     except Slow:
         return None
     except sqlite3.Error:
@@ -372,11 +380,11 @@ def _repair(conn, editor, item, out: Result, ordered, tries, rng) -> None:
     """Grow one patch that makes as many wrong queries as possible fail without letting an earlier one pass again."""
     queries = [f for f in out.findings if f.status != "slow"]
     caught = {f.sql for f in queries if f.status == "punished"}
-    target = editor.target(item["sql"])
+    target, used = editor.target(item["sql"]), Counter()
     conn.execute("BEGIN")
     try:
         for _ in range(tries):
-            if len(caught) == len({f.sql for f in queries}):
+            if len(caught) == len({f.sql for f in queries}) or used["n"] > REPAIR_BUDGET:
                 break
             conn.execute("SAVEPOINT s")
             steps = []
@@ -387,8 +395,8 @@ def _repair(conn, editor, item, out: Result, ordered, tries, rng) -> None:
                 except (sqlite3.Error, OverflowError, ValueError):
                     continue
             try:
-                gold = run(conn, item["sql"]) if steps else []
-                now = {f.sql for f in queries if pays(conn, gold, f.sql, ordered) is False}
+                gold = run(conn, item["sql"], used=used) if steps else []
+                now = {f.sql for f in queries if pays(conn, gold, f.sql, ordered, used=used) is False}
                 useful = bool(gold) and any(v is not None for r in gold for v in r) and now > caught
             except (sqlite3.Error, Slow):
                 useful = False
