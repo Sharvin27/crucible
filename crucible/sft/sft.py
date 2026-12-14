@@ -18,24 +18,40 @@ from typing import Dict, Iterable, List, Optional
 
 import torch
 
-from crucible.rl.common import pad_batch, token_logprobs
+from crucible.rl.common import pad_batch, token_budget_chunks, token_logprobs
 from crucible.rl.rollout import ChatFormatter, RolloutEngine, TaskSpec
 
 
 def collect_verified(engine: RolloutEngine, env_weights: Dict[str, float], n_tasks: int, samples_per_task: int = 4,
                      difficulties=(1, 2, 3), temperature: float = 0.8, seed: int = 0, out_path: Optional[str] = None,
-                     batch_tasks: int = 64) -> List[dict]:
-    """Rejection sampling: keep successful, hack-free trajectories (at most one per task to keep diversity)."""
+                     batch_tasks: int = 256) -> List[dict]:
+    """Rejection sampling: keep successful, hack-free trajectories (at most one per task to keep diversity).
+
+    With ``out_path``, every batch is appended to the file as it finishes and ``<out_path>.progress`` records how many
+    tasks are done, so an interrupted collection (preempted job, dead session) resumes where it stopped."""
     rng = random.Random(seed)
     envs, weights = list(env_weights), list(env_weights.values())
     kept: List[dict] = []
     attempted = 0
+    done = 0
+    progress = f"{out_path}.progress" if out_path else None
+    if out_path:
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+        if os.path.exists(progress) and os.path.exists(out_path):
+            with open(progress, encoding="utf-8") as f:
+                done = int(f.read())
+            kept = load_jsonl(out_path)
+        else:
+            open(out_path, "w", encoding="utf-8").close()
     for start in range(0, n_tasks, batch_tasks):
         tasks = []
         for gid in range(start, min(n_tasks, start + batch_tasks)):
             e = rng.choices(envs, weights)[0]
             spec = TaskSpec(e, seed * 1_000_000 + gid, rng.choice(difficulties), "train", gid)
             tasks += [spec] * samples_per_task
+        if start < done:  # already collected; the draws above keep the rng stream identical
+            continue
+        n_before = len(kept)
         trajs = engine.run(tasks, temperature=temperature)
         attempted += len(trajs)
         seen = set()
@@ -44,11 +60,12 @@ def collect_verified(engine: RolloutEngine, env_weights: Dict[str, float], n_tas
                 seen.add(t.task.group_id)
                 kept.append({"env": t.task.env, "seed": t.task.seed, "difficulty": t.task.difficulty,
                              "messages": t.messages, "reward": t.reward})
-    if out_path:
-        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
-            for r in kept:
-                f.write(json.dumps(r) + "\n")
+        if out_path:
+            with open(out_path, "a", encoding="utf-8") as f:
+                f.writelines(json.dumps(r) + "\n" for r in kept[n_before:])
+            with open(progress, "w", encoding="utf-8") as f:
+                f.write(str(start + batch_tasks))
+            print(f"{min(n_tasks, start + batch_tasks)}/{n_tasks} tasks, {len(kept)} kept", flush=True)
     print(f"rejection sampling: kept {len(kept)} / {attempted} trajectories")
     return kept
 
@@ -81,6 +98,7 @@ class SFTConfig:
     lr: float = 1e-4
     batch_size: int = 16
     micro_batch_size: int = 4
+    micro_batch_tokens: int = 0  # also cap padded tokens per micro-batch (0 = off)
     max_seq_len: int = 4096
     lora_r: int = 32
     lora_alpha: int = 64
@@ -116,12 +134,12 @@ def train_sft(cfg: SFTConfig, model=None, tokenizer=None, records: Optional[Iter
     for _ in range(cfg.epochs):
         random.shuffle(examples)
         for s in range(0, len(examples) - cfg.batch_size + 1, cfg.batch_size):
-            batch = examples[s: s + cfg.batch_size]
+            batch = sorted(examples[s: s + cfg.batch_size], key=lambda x: len(x[0]))
             n_tok = float(sum(sum(m[1:]) for _, m in batch))
             opt.zero_grad(set_to_none=True)
             tot = 0.0
-            for ms in range(0, len(batch), cfg.micro_batch_size):
-                mb = batch[ms: ms + cfg.micro_batch_size]
+            for idx in token_budget_chunks([len(x[0]) for x in batch], cfg.micro_batch_size, cfg.micro_batch_tokens):
+                mb = [batch[j] for j in idx]
                 ids, att, lm = pad_batch([x[0] for x in mb], [x[1] for x in mb], tokenizer.pad_token_id)
                 ids, att, lm = ids.to(device), att.to(device), lm[:, 1:].to(device)
                 lp, _ = token_logprobs(model, ids, att)

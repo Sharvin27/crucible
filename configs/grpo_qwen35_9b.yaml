@@ -1,0 +1,32 @@
+# Multi-env GRPO for Qwen3.5-9B on two 40 GB A100s: trainer on the first, vLLM on the second. Resumes across sessions.
+# micro_batch_tokens bounds peak memory: logits are [tokens x 151k vocab].
+model: models/qwen3.5-9b-text  # python scripts/text_only.py Qwen/Qwen3.5-9B <dir>
+env_weights: {sql: 1.0, code: 1.0, math: 0.5, market: 0.25}
+adaptive_curriculum: true
+steps: 300
+tasks_per_step: 64
+group_size: 8
+max_new_tokens: 384
+max_seq_len: 4096
+temperature: 1.0
+lr: 2.0e-5
+warmup_steps: 10
+micro_batch_size: 8
+micro_batch_tokens: 4096
+clip_low: 0.2
+clip_high: 0.28
+kl_coef: 0.0
+loss_agg: token-mean
+adv_scale: group
+dynamic_sampling: true
+tis_cap: 2.0
+lora_r: 64
+lora_alpha: 128
+attn_impl: sdpa
+backend: vllm
+vllm_gpu_memory: 0.88
+vllm_device: 1
+eval_every: 25
+eval_tasks: 64
+save_every: 5
+output_dir: runs

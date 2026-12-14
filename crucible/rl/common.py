@@ -37,6 +37,35 @@ def selective_log_softmax(logits: torch.Tensor, index: torch.Tensor) -> torch.Te
     return torch.stack(out)
 
 
+def chunked_entropy(logits: torch.Tensor, chunk: int = 512) -> torch.Tensor:
+    """Softmax entropy per position, a slice at a time: a full float32 [B, L, V] softmax does not fit on 24 GB cards."""
+    flat = logits.reshape(-1, logits.shape[-1])
+    out = []
+    for s in range(0, flat.shape[0], chunk):
+        x = flat[s: s + chunk].float()
+        lp = F.log_softmax(x, -1)
+        out.append(-(lp.exp() * lp).sum(-1))
+    return torch.cat(out).view(logits.shape[:-1])
+
+
+def token_budget_chunks(lengths: Sequence[int], max_count: int, max_tokens: int = 0) -> List[List[int]]:
+    """Split indices 0..n-1 (in order) into micro-batches of at most ``max_count`` sequences and, if ``max_tokens`` > 0,
+    at most ``max_tokens`` padded tokens. A single sequence longer than the budget still gets its own micro-batch."""
+    chunks: List[List[int]] = []
+    cur: List[int] = []
+    longest = 0
+    for i, n in enumerate(lengths):
+        new_longest = max(longest, n)
+        if cur and (len(cur) >= max_count or (max_tokens > 0 and new_longest * (len(cur) + 1) > max_tokens)):
+            chunks.append(cur)
+            cur, new_longest = [], n
+        cur.append(i)
+        longest = new_longest
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
 def token_logprobs(model, input_ids: torch.Tensor, attention_mask: torch.Tensor, temperature: float = 1.0,
                    keep_last: int | None = None, with_entropy: bool = False):
     """Per-token log p(x_t | x_<t) aligned to input positions 1..L-1 (shape [B, L-1]).
@@ -58,8 +87,7 @@ def token_logprobs(model, input_ids: torch.Tensor, attention_mask: torch.Tensor,
     ent = None
     if with_entropy:
         with torch.no_grad():
-            p = F.softmax(logits.float(), -1)
-            ent = torch.logsumexp(logits.float(), -1) - (p * logits.float()).sum(-1)
+            ent = chunked_entropy(logits)
     if lp.shape[1] < L:
         pad = L - lp.shape[1]
         lp = F.pad(lp, (pad, 0))

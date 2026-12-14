@@ -1,0 +1,11 @@
+# SFT warm start on verified teacher traces for Qwen3.5-9B (one 40 GB A100).
+model: models/qwen3.5-9b-text  # python scripts/text_only.py Qwen/Qwen3.5-9B <dir>
+data: data/teacher32b.jsonl
+epochs: 2
+lr: 1.0e-4
+batch_size: 32
+micro_batch_size: 8
+micro_batch_tokens: 4096
+max_seq_len: 4096
+lora_r: 64
+lora_alpha: 128

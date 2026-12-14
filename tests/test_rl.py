@@ -2,14 +2,16 @@
 import pytest
 import torch
 
-from crucible.eval.harness import pass_at_k
+from crucible.eval.harness import pass_at_k, wilson_ci
 from crucible.rewards.hacking import detect_code_hacks
+from crucible.rl.common import chunked_entropy, token_budget_chunks
 from crucible.rl.curriculum import TaskSampler
 from crucible.rl.dpo import dpo_loss
 from crucible.rl.grpo import group_advantages, grpo_loss
 from crucible.rl.ppo import PPOConfig, compute_gae, train_ppo
 from crucible.rl.reward_model import bt_loss
-from crucible.rl.rollout import RolloutEngine, TaskSpec
+from crucible.rl.rollout import RolloutEngine, TaskSpec, Trajectory
+from crucible.sft.sft import collect_verified, load_jsonl
 from tests.conftest import ScriptedGenerator
 
 
@@ -163,3 +165,92 @@ def test_grpo_resumes_from_latest_checkpoint(tok, tmp_path):
     assert t2.maybe_resume() == 2
     lora_key = next(k for k in t1.model.state_dict() if "lora_B" in k)
     assert torch.allclose(t1.model.state_dict()[lora_key], t2.model.state_dict()[lora_key])
+
+
+def test_token_budget_chunks():
+    lengths = [10, 10, 10, 50, 60, 500]
+    assert token_budget_chunks(lengths, 2) == [[0, 1], [2, 3], [4, 5]]
+    chunks = token_budget_chunks(lengths, 4, 120)
+    assert [i for c in chunks for i in c] == list(range(6))
+    assert all(len(c) == 1 or max(lengths[i] for i in c) * len(c) <= 120 for c in chunks)
+    assert chunks[-1] == [5]  # over-budget sequence still trains, alone
+
+
+def test_chunked_entropy_matches_full_softmax():
+    logits = torch.randn(2, 9, 17)
+    want = torch.distributions.Categorical(logits=logits).entropy()
+    assert torch.allclose(chunked_entropy(logits, chunk=4), want, atol=1e-5)
+
+
+def test_sampler_state_roundtrip():
+    a = TaskSampler({"sql": 1, "code": 1}, seed=3)
+    a.sample(20)
+    a.update("sql", 1, 1.0)
+    b = TaskSampler({"sql": 1, "code": 1}, seed=3)
+    b.load_state_dict(a.state_dict())
+    assert a.sample(10) == b.sample(10) and a.state() == b.state()
+
+
+def test_wilson_ci():
+    lo, hi = wilson_ci(0.0, 200)
+    assert lo == 0.0 and 0.01 < hi < 0.03  # 0/200 is not proof of exactly 0%
+    lo, hi = wilson_ci(0.5, 200)
+    assert 0.42 < lo < 0.5 < hi < 0.58
+
+
+def test_collect_verified_resumes(tok, tmp_path, monkeypatch):
+    class Engine:
+        calls = 0
+
+        def run(self, tasks, temperature):
+            Engine.calls += 1
+            if Engine.calls == 2:
+                raise KeyboardInterrupt
+            return [Trajectory(task=t, messages=[{"role": "user", "content": str(t.seed)}], prompt_ids=[], reward=1.0,
+                               success=True) for t in tasks]
+
+    out = str(tmp_path / "d.jsonl")
+    with pytest.raises(KeyboardInterrupt):
+        collect_verified(Engine(), {"sql": 1, "math": 1}, 6, 2, out_path=out, batch_tasks=2)
+    assert len(load_jsonl(out)) == 2
+    kept = collect_verified(Engine(), {"sql": 1, "math": 1}, 6, 2, out_path=out, batch_tasks=2)
+    rows = load_jsonl(out)
+    assert [r["seed"] for r in rows] == list(range(6)) and len(kept) == 6
+    fresh = collect_verified(Engine(), {"sql": 1, "math": 1}, 6, 2, batch_tasks=2)
+    assert [(r["env"], r["difficulty"]) for r in rows] == [(r["env"], r["difficulty"]) for r in fresh]
+
+
+def test_curriculum_cap_stops_a_noisy_env_taking_over():
+    from crucible.rl.curriculum import TaskSampler
+
+    env_weights = {"sql": 1.0, "code": 1.0, "math": 0.5, "market": 0.25}
+    solved = {"sql": 0.99, "code": 0.98, "math": 0.99, "market": 0.5}
+
+    def market_share(max_boost):
+        s = TaskSampler(env_weights, max_boost=max_boost)
+        s.success = {(e, d): solved[e] for e, d in s.success}
+        w = s.weights()
+        assert sum(w.values()) == pytest.approx(1.0) or max_boost > 50
+        return sum(v for (e, _), v in w.items() if e == "market") / sum(w.values())
+
+    assert market_share(1e9) > 0.5  # what happened in the first 2B run
+    assert market_share(2.0) == pytest.approx(2 * 0.25 / 2.75)
+    single = TaskSampler({"sql": 1.0})
+    assert sum(single.weights().values()) == pytest.approx(1.0)
+
+
+def test_visible_gpu_sets_and_restores(monkeypatch):
+    import os
+
+    from crucible.models.policy import visible_gpu
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,5")
+    with visible_gpu(1):
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "5"
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "2,5"
+    with pytest.raises(ValueError), visible_gpu(2):
+        pass
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+    with visible_gpu(1):
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "1"
+    assert "CUDA_VISIBLE_DEVICES" not in os.environ

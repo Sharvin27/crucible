@@ -8,6 +8,7 @@ context, never trained on. All active episodes advance in lockstep, one batched 
 
 from __future__ import annotations
 
+import concurrent.futures as cf
 import logging
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
@@ -78,6 +79,14 @@ class ChatFormatter:
         full = self.render(msgs, True)
         if full.startswith(prefix):
             return self.encode(full[len(prefix):])
+        # Templates such as Qwen3.5's render past assistant turns differently from the live one (empty <think> block,
+        # stripped whitespace), so no literal prefix exists. Render a sentinel turn and keep what follows it.
+        mark = "@@CRUCIBLE_TURN@@"
+        msgs[-2] = {"role": "assistant", "content": mark}
+        head, found, tail = self.render(msgs, True).rpartition(mark + (self.tok.eos_token or ""))
+        if found:
+            return self.encode(tail)
+        msgs[-2] = {"role": "assistant", "content": assistant_text}
         if not self._warned:
             log.warning("chat template is not prefix-stable; using approximate observation tokens")
             self._warned = True
@@ -87,11 +96,13 @@ class ChatFormatter:
 
 class RolloutEngine:
     def __init__(self, generator: Generator, tokenizer, max_new_tokens: int = 384, max_seq_len: int = 4096,
-                 env_kwargs: Optional[Dict[str, Dict[str, Any]]] = None, env_factory=None):
+                 env_kwargs: Optional[Dict[str, Dict[str, Any]]] = None, env_factory=None,
+                 env_workers: int = 16):
         self.gen = generator
         self.fmt = ChatFormatter(tokenizer)
         self.max_new_tokens = max_new_tokens
         self.max_seq_len = max_seq_len
+        self.env_workers = env_workers
         self.env_kwargs = env_kwargs or {}
         # env_factory(name) -> Env lets rollouts run against remote envs (crucible.envs.remote.RemoteEnv)
         self.env_factory = env_factory or (lambda name: make(name, **self.env_kwargs.get(name, {})))
@@ -104,19 +115,22 @@ class RolloutEngine:
             msgs = [{"role": "system", "content": env.system_prompt()}, {"role": "user", "content": task_text}]
             trajs.append(Trajectory(task=t, messages=msgs, prompt_ids=self.fmt.prompt_ids(msgs)))
         active = list(range(len(tasks)))
+        # Every env instance is stepped by one thread at a time; threads only pay off for envs that wait on a
+        # subprocess (code sandbox) or the network (RemoteEnv), which is where rollouts otherwise stall the GPU.
+        pool = cf.ThreadPoolExecutor(self.env_workers)
         while active:
             prompts = [trajs[i].prompt_ids + trajs[i].completion_ids for i in active]
             outs = self.gen.generate(prompts, self.max_new_tokens, temperature, top_p)
+            results = list(pool.map(lambda io: envs[io[0]].step(io[1].text), zip(active, outs)))
             still = []
-            for i, out in zip(active, outs):
-                tr, env = trajs[i], envs[i]
+            for i, out, res in zip(active, outs, results):
+                tr = trajs[i]
                 before = list(tr.messages)
                 tr.completion_ids += out.ids
                 tr.loss_mask += [1] * len(out.ids)
                 tr.gen_logprobs += out.logprobs if out.logprobs else [float("nan")] * len(out.ids)
                 tr.messages.append({"role": "assistant", "content": out.text})
                 tr.num_turns += 1
-                res = env.step(out.text)
                 if res.done:
                     self._finish(tr, res.reward, res.info)
                     continue
@@ -132,6 +146,7 @@ class RolloutEngine:
                 tr.gen_logprobs += [float("nan")] * len(obs_ids)
                 still.append(i)
             active = still
+        pool.shutdown()
         for env in envs:
             env.close()
         return trajs

@@ -18,12 +18,12 @@ from crucible.models.policy import STOP_STRINGS, Generator, GenOutput
 
 class OpenAICompatGenerator(Generator):
     def __init__(self, tokenizer, model: str, base_url: str | None = None, api_key: str | None = None,
-                 concurrency: int = 16):
+                 concurrency: int | None = None):
         self.tok = tokenizer
         self.model = model
         self.base_url = (base_url or os.environ.get("TEACHER_BASE_URL", "http://localhost:8000/v1")).rstrip("/")
         self.api_key = api_key or os.environ.get("TEACHER_API_KEY", "EMPTY")
-        self.concurrency = concurrency
+        self.concurrency = concurrency or int(os.environ.get("TEACHER_CONCURRENCY", "16"))
 
     def _one(self, prompt_ids: List[int], max_new_tokens: int, temperature: float, top_p: float) -> GenOutput:
         # Our rollout engine hands us token ids; decode back to a raw prompt and use the completions endpoint so the

@@ -7,6 +7,7 @@ train on (no re-tokenisation drift - a subtle, common source of off-policy bias 
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Sequence
 
@@ -39,6 +40,16 @@ def _dtype_kwarg() -> str:
     return "dtype" if (major, minor) >= (4, 56) else "torch_dtype"
 
 
+# Qwen3.5 is a hybrid: three of every four layers use gated linear attention instead of q/k/v/o projections.
+LINEAR_ATTN_TARGETS = ("in_proj_qkv", "in_proj_z", "in_proj_b", "in_proj_a", "out_proj")
+
+
+def lora_targets(model, targets: Sequence[str]) -> List[str]:
+    """``targets`` plus the linear-attention projections when the model has such layers."""
+    linear = {n.rsplit(".", 1)[-1] for n, _ in model.named_modules() if ".linear_attn." in n}
+    return list(targets) + [t for t in LINEAR_ATTN_TARGETS if t in linear and t not in targets]
+
+
 def load_policy(model_name: str, lora: Optional[LoRAConfig] = None, dtype: str = "bfloat16",
                 gradient_checkpointing: bool = True, attn_impl: Optional[str] = None, adapter_path: str | None = None):
     import torch
@@ -68,7 +79,7 @@ def load_policy(model_name: str, lora: Optional[LoRAConfig] = None, dtype: str =
             model.enable_input_require_grads()
         model = get_peft_model(model, PeftLoraConfig(
             r=lora.r, lora_alpha=lora.alpha, lora_dropout=lora.dropout,
-            target_modules=lora.target_modules, task_type="CAUSAL_LM"))
+            target_modules=lora_targets(model, lora.target_modules), task_type="CAUSAL_LM"))
     return model, tok
 
 
@@ -157,17 +168,45 @@ class HFGenerator(Generator):
         return outs
 
 
+@contextmanager
+def visible_gpu(index: Optional[int]):
+    """Processes started inside see only GPU ``index`` (counted among the GPUs this process may use). vLLM runs its engine
+    in a child process, so this puts the generator on its own card while the trainer keeps cuda:0."""
+    if index is None:
+        yield
+        return
+    old = os.environ.get("CUDA_VISIBLE_DEVICES")
+    ids = old.split(",") if old else None
+    if ids is not None and index >= len(ids):
+        raise ValueError(f"vllm_device={index} but only GPUs {old} are visible")
+    os.environ["CUDA_VISIBLE_DEVICES"] = ids[index] if ids else str(index)
+    try:
+        yield
+    finally:
+        if old is None:
+            del os.environ["CUDA_VISIBLE_DEVICES"]
+        else:
+            os.environ["CUDA_VISIBLE_DEVICES"] = old
+
+
 class VLLMGenerator(Generator):
     """vLLM rollout engine. LoRA weights are hot-swapped each step via a new LoRARequest (no reload)."""
 
     def __init__(self, model_name: str, tokenizer, gpu_memory_utilization: float = 0.35, max_model_len: int = 4096,
-                 max_lora_rank: int = 64, enable_lora: bool = True, seed: int = 0):
+                 max_lora_rank: int = 64, enable_lora: bool = True, seed: int = 0,
+                 device: Optional[int] = None):
+        from transformers import AutoConfig
         from vllm import LLM
 
         self.tok = tokenizer
         self.enable_lora = enable_lora
-        self.llm = LLM(model=model_name, gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
-                       enable_lora=enable_lora, max_lora_rank=max_lora_rank, seed=seed, enable_prefix_caching=True)
+        if enable_lora and AutoConfig.from_pretrained(model_name).model_type == "qwen3_5":
+            # vLLM names this vision-language wrapper's layers differently from our text-only PEFT adapters, so a LoRA
+            # swap would not reach them.
+            raise ValueError(f"{model_name} includes a vision tower; convert it first with scripts/text_only.py")
+        with visible_gpu(device):
+            self.llm = LLM(model=model_name, gpu_memory_utilization=gpu_memory_utilization, max_model_len=max_model_len,
+                           enable_lora=enable_lora, max_lora_rank=max_lora_rank, seed=seed, enable_prefix_caching=True)
         self.lora_request = None
         self._lora_id = 0
 

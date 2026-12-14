@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 
 import torch
 
-from crucible.rl.common import masked_mean, pad_batch, reference_model, token_logprobs
+from crucible.rl.common import masked_mean, pad_batch, reference_model, token_budget_chunks, token_logprobs
 from crucible.rl.curriculum import TaskSampler
 from crucible.rl.rollout import RolloutEngine, TaskSpec, Trajectory
 
@@ -89,7 +89,9 @@ class GRPOConfig:
     model: str = "Qwen/Qwen2.5-1.5B-Instruct"
     init_adapter: Optional[str] = None  # start from an SFT LoRA adapter (SFT -> RL pipeline)
     env_weights: Dict[str, float] = field(default_factory=lambda: {"sql": 1.0})
-    difficulty: Optional[int] = None  # None => adaptive curriculum over 1..3
+    difficulty: Optional[int] = None  # None => adaptive curriculum over ``difficulties``
+    difficulties: List[int] = field(default_factory=lambda: [1, 2, 3])  # up to 5 for sql, sql_fixed, code and math
+    eval_difficulty: int = 2  # used when ``difficulty`` is None
     adaptive_curriculum: bool = True
     steps: int = 300
     tasks_per_step: int = 16
@@ -105,6 +107,7 @@ class GRPOConfig:
     epochs: int = 1
     minibatches: int = 1  # optimizer steps per rollout batch
     micro_batch_size: int = 4
+    micro_batch_tokens: int = 0  # also cap padded tokens per micro-batch (0 = off); bounds peak memory on long episodes
     clip_low: float = 0.2
     clip_high: float = 0.28
     kl_coef: float = 0.0
@@ -119,10 +122,12 @@ class GRPOConfig:
     attn_impl: Optional[str] = None
     backend: str = "hf"  # "hf" | "vllm"
     vllm_gpu_memory: float = 0.35
+    vllm_device: Optional[int] = None  # GPU index for vLLM; None shares the trainer's GPU
     gen_batch_size: int = 64
     eval_every: int = 25
     eval_tasks: int = 64
     save_every: int = 50
+    stop_at: Optional[float] = None  # unix time: finish the current step, save "final" and exit (fixed GPU budget)
     log_trajectories: int = 8
     output_dir: str = "runs"
     run_name: Optional[str] = None
@@ -150,12 +155,12 @@ class GRPOTrainer:
                 from crucible.models.policy import VLLMGenerator
 
                 generator = VLLMGenerator(cfg.model, tokenizer, cfg.vllm_gpu_memory, cfg.max_seq_len,
-                                          max_lora_rank=cfg.lora_r, seed=cfg.seed)
+                                          max_lora_rank=cfg.lora_r, seed=cfg.seed, device=cfg.vllm_device)
             else:
                 generator = HFGenerator(model, tokenizer, batch_size=cfg.gen_batch_size)
         self.gen = generator
         self.engine = RolloutEngine(generator, tokenizer, cfg.max_new_tokens, cfg.max_seq_len)
-        self.sampler = TaskSampler(cfg.env_weights, adaptive=cfg.adaptive_curriculum, seed=cfg.seed,
+        self.sampler = TaskSampler(cfg.env_weights, cfg.difficulties, adaptive=cfg.adaptive_curriculum, seed=cfg.seed,
                                    fixed_difficulty=cfg.difficulty)
         params = [p for p in model.parameters() if p.requires_grad]
         self.opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay, betas=(0.9, 0.99))
@@ -190,8 +195,7 @@ class GRPOTrainer:
         masks = [[0] * len(trajs[i].prompt_ids) + trajs[i].loss_mask for i in keep]
         genlp = [[float("nan")] * len(trajs[i].prompt_ids) + trajs[i].gen_logprobs for i in keep]
         adv_k = adv[keep]
-        mbs = cfg.micro_batch_size
-        chunks = [list(range(s, min(s + mbs, len(keep)))) for s in range(0, len(keep), mbs)]
+        chunks = token_budget_chunks([len(s) for s in seqs], cfg.micro_batch_size, cfg.micro_batch_tokens)
 
         def tensors(idx):
             ids, att, lm, glp = pad_batch([seqs[j] for j in idx], [masks[j] for j in idx], self.tok.pad_token_id,
@@ -261,7 +265,7 @@ class GRPOTrainer:
     def evaluate(self) -> Dict[str, float]:
         from crucible.eval.harness import evaluate_engine
 
-        diff = self.cfg.difficulty or 2
+        diff = self.cfg.difficulty or self.cfg.eval_difficulty
         res = evaluate_engine(self.engine, list(self.cfg.env_weights), n_tasks=self.cfg.eval_tasks,
                               difficulty=diff, k=1, temperature=0.0)
         return {f"eval/{k}": v for k, v in res["summary"].items()}
@@ -270,7 +274,8 @@ class GRPOTrainer:
         path = os.path.join(self.ckpt_dir, tag)
         self.model.save_pretrained(path)
         self.tok.save_pretrained(path)
-        torch.save({"step": self.step, "opt": self.opt.state_dict(), "sched": self.sched.state_dict()},
+        torch.save({"step": self.step, "opt": self.opt.state_dict(), "sched": self.sched.state_dict(),
+                    "sampler": self.sampler.state_dict()},
                    os.path.join(path, "trainer_state.pt"))
         return path
 
@@ -291,6 +296,8 @@ class GRPOTrainer:
         st = torch.load(states[-1], map_location=self.device, weights_only=False)
         self.opt.load_state_dict(st["opt"])
         self.sched.load_state_dict(st["sched"])
+        if "sampler" in st:  # without this a resumed run replays the same task seeds and forgets the curriculum
+            self.sampler.load_state_dict(st["sampler"])
         log.info("resumed from %s (step %d)", path, st["step"])
         return int(st["step"])
 
@@ -324,6 +331,9 @@ class GRPOTrainer:
                 self.save(f"step_{self.step}")
             log.info("step %d reward=%.3f success=%.3f kept=%.2f", self.step, stats["rollout/reward"],
                      stats["rollout/success"], stats.get("train/kept_frac", 0))
+            if cfg.stop_at and time.time() >= cfg.stop_at:
+                log.info("stop_at reached after step %d", self.step)
+                break
         self.save("final")
         self.tracker.finish()
 
