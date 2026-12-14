@@ -56,6 +56,19 @@ attempts. Test: 200 held-out tasks per environment, difficulty 2. Success in per
 | 9B SFT | 91.5 | 90.5 | 87.0 | 59.0 | 82.0 |
 | 9B SFT + GRPO | 91.5 | 92.0 | 100 | 59.0 | 85.6 |
 
+**Format or skill?** A model can gain points only by learning to close its tags and give an answer. Success is the share of
+attempts that end in an answer times the share of those answers that are right. With 8 tries per task, averaged over the
+four environments:
+
+| Step | Attempts that end in an answer | Gain in success | From answering more often | From being right more often |
+|---|---|---|---|---|
+| 2B SFT to GRPO, seed 0 | 94.5 to 98.6 | +13.1 | +3.0 | +10.1 |
+| 2B SFT to GRPO, seed 1 | 94.5 to 99.1 | +9.3 | +3.3 | +6.0 |
+| 9B SFT to GRPO | 99.1 to 100 | +6.9 | +0.7 | +6.2 |
+
+So most of the GRPO gain is skill. Going from the base model to SFT is different: the 2B base model never gave a SQL answer,
+and the 9B base model was right on all 197 SQL tasks it answered.
+
 How far to trust this:
 
 - One training run per row, two for 2B SFT + GRPO. Those two differ by 22 points on greedy SQL, so a gap of a few points
