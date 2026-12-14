@@ -12,6 +12,7 @@ Rewards are *verifiable*: computed by executing code / SQL / math, never by anot
 from __future__ import annotations
 
 import json
+import os
 import re
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
@@ -249,3 +250,5 @@ def list_envs() -> List[str]:
 def _ensure_builtin() -> None:
     # Import side effects register the built-in environments.
     from crucible.envs import code_env, market_env, math_env, sql_env  # noqa: F401
+    if os.environ.get("CRUCIBLE_BIRD_DIR"):  # an outside benchmark that has to be downloaded first
+        from crucible.envs import bird_env  # noqa: F401
