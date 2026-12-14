@@ -65,6 +65,8 @@ def parse_action(text: str) -> Action:
             payload = json.loads(raw)
         except json.JSONDecodeError as e:
             return Action(kind="invalid", error=f"tool call is not valid JSON: {e.msg}")
+        except RecursionError:  # a policy stuck in repetition can emit thousands of brackets
+            return Action(kind="invalid", error="tool call is nested too deeply")
         if not isinstance(payload, dict) or "name" not in payload:
             return Action(kind="invalid", error='tool call must be a JSON object with a "name" field')
         args = payload.get("arguments", {}) or {}

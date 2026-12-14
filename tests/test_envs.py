@@ -1,9 +1,10 @@
 import json
+from itertools import combinations
 
 import pytest
 
 from crucible.envs import list_envs, make, parse_action
-from crucible.envs.code_env import BANK, CodeRepairEnv
+from crucible.envs.code_env import BANK, TEST_BANK, CodeRepairEnv
 from crucible.envs.sandbox import run_tests
 
 
@@ -24,11 +25,12 @@ def test_parse_action():
     assert parse_action("<answer>1</answer>" + tool("x")).kind == "answer"
 
 
+@pytest.mark.parametrize("split", ["train", "test"])
 @pytest.mark.parametrize("difficulty", [1, 2, 3])
-def test_sql_gold_answer_is_rewarded(difficulty):
+def test_sql_gold_answer_is_rewarded(difficulty, split):
     for seed in range(15):
         env = make("sql")
-        env.reset(seed=seed, difficulty=difficulty)
+        env.reset(seed=seed, split=split, difficulty=difficulty)
         assert not env.step(tool("run_sql", query=env.gold_sql)).done
         gold = ", ".join(map(str, env.gold)) if env.kind == "list" else env.gold
         res = env.step(f"<answer>{gold}</answer>")
@@ -80,12 +82,38 @@ def test_market_reward_range():
 
 
 def test_code_bank_reference_passes_and_every_bug_fails():
-    for p in BANK:
+    for p in BANK + TEST_BANK:
         assert run_tests(p.source, p.tests, "@@n@@")["passed"] == len(p.tests), p.name
         for good, bad in p.bugs:
             assert good in p.source, (p.name, good)
             r = run_tests(p.source.replace(good, bad, 1), p.tests, "@@n@@", timeout=3)
             assert r["passed"] < len(p.tests), (p.name, bad)
+
+
+def test_code_bug_combinations_do_not_cancel_out():
+    for p in BANK + TEST_BANK:
+        for n in (2, 3):
+            for bugs in combinations(p.bugs, n):
+                src = p.source
+                for good, bad in bugs:
+                    src = src.replace(good, bad, 1)
+                r = run_tests(src, p.tests, "@@n@@", timeout=3)
+                assert r["passed"] < len(p.tests), (p.name, bugs)
+
+
+def test_heldout_tasks_do_not_repeat_training_material():
+    env = make("code")
+    seen = {"train": set(), "test": set()}
+    for split in seen:
+        for seed in range(60):
+            env.reset(seed=seed, split=split, difficulty=2)
+            seen[split].add(env.problem.name)
+    assert not seen["train"] & seen["test"]
+    sql = make("sql")
+    questions = {}
+    for split in ("train", "test"):
+        questions[split] = {sql.reset(seed=s, split=split, difficulty=d) for s in range(60) for d in (1, 2, 3)}
+    assert not questions["train"] & questions["test"]
 
 
 def test_code_env_fix_and_hack_detection():

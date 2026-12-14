@@ -99,17 +99,17 @@ class MarketEnv(ToolEnv):
         try:
             weights = json.loads(answer)
             w = np.array([float(weights.get(t, 0.0)) for t in self.tickers])
-        except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError, OverflowError, RecursionError):
             return 0.0, {"success": False, "error": "answer is not a JSON object of weights"}
-        if (w < 0).any() or w.sum() <= 0:
-            return 0.0, {"success": False, "error": "weights must be non-negative with positive sum"}
+        if not np.isfinite(w).all() or (w < 0).any() or not 0 < w.sum() < np.inf:
+            return 0.0, {"success": False, "error": "weights must be finite and non-negative, with a positive sum"}
         w = w / w.sum()
         rets = np.diff(self.future, axis=0) / self.future[:-1]
         port, bench = rets @ w, rets.mean(axis=1)
         excess = sharpe(port) - sharpe(bench)
         reward = 1.0 / (1.0 + math.exp(-excess))  # in (0, 1); 0.5 == benchmark
         oracle = max(sharpe(rets[:, i]) for i in range(rets.shape[1]))
-        return reward, {"success": excess > 0, "excess_sharpe": excess, "oracle_sharpe": oracle,
+        return reward, {"success": excess > 1e-9, "excess_sharpe": excess, "oracle_sharpe": oracle,
                         "weights": dict(zip(self.tickers, w.round(4).tolist()))}
 
 

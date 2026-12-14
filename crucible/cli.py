@@ -2,6 +2,8 @@
 
   crucible list-envs
   crucible play sql --seed 3 --difficulty 2              # be the agent yourself
+  crucible audit sql --json report.json                  # is this environment safe to train on?
+  crucible diagnose results/eval.json                    # which wrong habits explain a model's mistakes?
   crucible serve --port 8080                            # env server + tracking API + dashboard
   crucible train-ppo --env cartpole --steps 200000
   crucible train-grpo --config configs/grpo_sql.yaml --set steps=50 tasks_per_step=8
@@ -61,6 +63,35 @@ def cmd_play(a):
             break
         res = env.step(action)
         print(res.observation if not res.done else f"DONE reward={res.reward:.3f} info={json.dumps(res.info, default=str)}")
+
+
+def cmd_audit(a):
+    from crucible.audit import CHECKS, AuditConfig, AuditError, audit, render, write_json
+
+    unknown = set(a.skip) - set(CHECKS)
+    if unknown:
+        raise SystemExit(f"unknown checks: {', '.join(sorted(unknown))}. Choose from {', '.join(CHECKS)}")
+    cfg = AuditConfig(difficulties=a.difficulties, tasks=a.tasks, seed=a.seed)
+    reports = []
+    for spec in a.env:
+        try:
+            reports.append(audit(spec, cfg, skip=a.skip))
+        except AuditError as e:
+            raise SystemExit(f"cannot audit {spec}: {e}") from e
+        print(render(reports[-1]) + "\n", flush=True)
+    if a.json:
+        write_json(reports, a.json)
+    return 1 if any(r.status == "fail" for r in reports) else 0
+
+
+def cmd_diagnose(a):
+    from crucible.audit.diagnose import diagnose_file, render, to_dict
+
+    rows = {path: diagnose_file(path) for path in a.results}
+    print("\n\n".join(render(path, r) for path, r in rows.items()))
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump({path: to_dict(r) for path, r in rows.items()}, f, indent=2)
 
 
 def cmd_serve(a):
@@ -133,7 +164,7 @@ def cmd_collect_sft(a):
 
     cfg = load_config(SFTConfig, a.config, a.set)
     _, _, engine = _policy_and_engine(a.teacher or cfg.model, None, a.backend, 512, cfg.max_seq_len)
-    collect_verified(engine, json.loads(a.env_weights), a.n_tasks, a.samples, out_path=cfg.data)
+    collect_verified(engine, json.loads(a.env_weights), a.n_tasks, a.samples, seed=a.seed, out_path=cfg.data)
 
 
 def cmd_train_sft(a):
@@ -171,6 +202,20 @@ def main(argv=None):
     s.add_argument("--difficulty", type=int, default=1)
     s.set_defaults(fn=cmd_play)
 
+    s = sub.add_parser("audit", help="check an environment before training on it; exit code 1 if a check fails")
+    s.add_argument("env", nargs="+", help="built-in name, path/to/file.py:Class or package.module:Class")
+    s.add_argument("--difficulties", nargs="+", type=int, default=[1, 2, 3])
+    s.add_argument("--tasks", type=int, default=20, help="graded tasks per split and difficulty")
+    s.add_argument("--seed", type=int, default=0)
+    s.add_argument("--skip", nargs="*", default=[], help="names of checks to leave out")
+    s.add_argument("--json", help="also write the report to this file")
+    s.set_defaults(fn=cmd_audit)
+
+    s = sub.add_parser("diagnose", help="match a model's wrong answers with known wrong methods")
+    s.add_argument("results", nargs="+", help="files written by `crucible eval`")
+    s.add_argument("--json", help="also write the counts to this file")
+    s.set_defaults(fn=cmd_diagnose)
+
     s = sub.add_parser("serve")
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=8080)
@@ -205,6 +250,8 @@ def main(argv=None):
     s.add_argument("--env-weights", default='{"sql": 1, "code": 1, "math": 1, "market": 0.5}')
     s.add_argument("--n-tasks", type=int, default=2000)
     s.add_argument("--samples", type=int, default=4)
+    s.add_argument("--seed", type=int, default=0, choices=range(10),
+                   help="task-seed block (seed * 1e6); pick one no GRPO run uses. Blocks >= 10 are the test split")
     s.set_defaults(fn=cmd_collect_sft)
 
     s = sub.add_parser("eval")
@@ -222,7 +269,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_eval)
 
     a = p.parse_args(argv)
-    a.fn(a)
+    return a.fn(a)
 
 
 if __name__ == "__main__":

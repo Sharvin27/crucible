@@ -1,6 +1,6 @@
 """Multi-step arithmetic word problems with a calculator tool (GSM8K-flavoured, procedurally generated).
 
-Difficulty = number of reasoning steps. Optional: ``MathEnv(dataset="gsm8k")`` loads real GSM8K from the HF hub
+Difficulty 1-3 = number of reasoning steps. 4-5 = problems that need several ideas (``math_hard``). Optional: ``MathEnv(dataset="gsm8k")`` loads real GSM8K from the HF hub
 (needs ``datasets``), which is what we use for the headline eval on the A100.
 """
 
@@ -10,6 +10,7 @@ import random
 from typing import Any, Dict, List, Optional, Tuple
 
 from crucible.envs.base import ToolEnv, ToolSpec, register
+from crucible.envs.math_hard import hard_problem
 from crucible.rewards.verifiers import match_answer, parse_number, safe_eval
 
 NAMES = ["Ana", "Ben", "Chloe", "Dev", "Elif", "Farah", "Gus", "Hana", "Ines", "Jun"]
@@ -56,6 +57,8 @@ class MathEnv(ToolEnv):
         super().__init__(max_turns)
         self.dataset = dataset
         self._ds = None
+        self.mistakes: Dict[str, float] = {}  # difficulty 4-5: wrong method -> the number it gives
+        self.question_type = ""
 
     def _generate_task(self, seed: int, difficulty: int) -> str:
         rng = random.Random(seed)
@@ -68,6 +71,10 @@ class MathEnv(ToolEnv):
             row = ds[seed % len(ds)]
             self.gold = parse_number(row["answer"].split("####")[-1])
             return row["question"]
+        self.mistakes, self.question_type = {}, ""
+        if difficulty > 3:
+            question, self.gold, self.mistakes, self.question_type = hard_problem(rng, min(difficulty, 5), self.split)
+            return question
         question, self.gold = _gen_problem(rng, steps=difficulty + 1)
         return question
 
@@ -81,4 +88,7 @@ class MathEnv(ToolEnv):
 
     def grade(self, answer: str) -> Tuple[float, Dict[str, Any]]:
         ok = match_answer(answer, self.gold, "number")
-        return (1.0 if ok else 0.0), {"success": ok, "gold": self.gold}
+        info = {"success": ok, "gold": self.gold}
+        if self.question_type:
+            info["question_type"] = self.question_type
+        return (1.0 if ok else 0.0), info
