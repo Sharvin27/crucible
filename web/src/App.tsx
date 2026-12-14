@@ -1,69 +1,128 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, apiKey } from "./api";
-import Runs from "./pages/Runs";
-import Playground from "./pages/Playground";
+import { Icon } from "./components/Icon";
+import { Loading } from "./components/States";
+import { href, Page, PAGES, useRoute } from "./lib/router";
+import { useTheme } from "./lib/theme";
+import Compare from "./pages/Compare";
+import Habits from "./pages/Habits";
 import Jobs from "./pages/Jobs";
+import Models from "./pages/Models";
+import Overview from "./pages/Overview";
+import Playground from "./pages/Playground";
 
-const TABS = ["runs", "playground", "jobs"] as const;
-type Tab = (typeof TABS)[number];
+const Runs = lazy(() => import("./pages/Runs")); // carries the chart library, which the other pages do not need
 
-function useHashTab(): [Tab, (t: Tab) => void] {
-  const read = () => (TABS.find((t) => location.hash.startsWith(`#/${t}`)) ?? "runs") as Tab;
-  const [tab, setTab] = useState<Tab>(read);
-  useEffect(() => {
-    const f = () => setTab(read());
-    window.addEventListener("hashchange", f);
-    return () => window.removeEventListener("hashchange", f);
-  }, []);
-  return [tab, (t) => (location.hash = `#/${t}`)];
-}
+type Health = { version: string; active_sessions: number };
 
 export default function App() {
-  const [tab, setTab] = useHashTab();
-  const [health, setHealth] = useState<Record<string, unknown> | null>(null);
-  const [key, setKey] = useState(apiKey.get());
+  const { page, params } = useRoute();
+  const [theme, toggleTheme] = useTheme();
+  const [health, setHealth] = useState<Health | null | undefined>(undefined);
+  const main = useRef<HTMLElement>(null);
+  const firstPage = useRef(true);
 
   useEffect(() => {
-    const f = () => api.health().then(setHealth).catch(() => setHealth(null));
-    f();
-    const t = setInterval(f, 5000);
+    const check = () => api.health().then(setHealth, () => setHealth(null));
+    check();
+    const t = setInterval(check, 10_000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => {
+    document.title = page === "overview" ? "Crucible" : `${PAGES[page]} | Crucible`;
+    if (firstPage.current) {
+      firstPage.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true }); // screen readers start at the new page, not at the old link
+  }, [page]);
 
   return (
-    <div className="shell">
-      <header>
-        <div className="brand">
-          <span className="logo" aria-hidden>◆</span> Crucible
-          <span className="sub">RL environments &amp; agent post-training</span>
-        </div>
-        <nav>
-          {TABS.map((t) => (
-            <button key={t} className={t === tab ? "active" : ""} onClick={() => setTab(t)}>
-              {t}
-            </button>
+    <>
+      <a className="skip" href="#main" onClick={(e) => (e.preventDefault(), main.current?.focus())}>
+        Skip to content
+      </a>
+      <header className="top">
+        <a className="brand" href={href("overview")}>
+          <svg viewBox="0 0 10 10" aria-hidden>
+            <path d="M5 0l5 5-5 5-5-5z" />
+          </svg>
+          Crucible
+        </a>
+        <nav aria-label="Pages">
+          {(Object.keys(PAGES) as Page[]).map((p) => (
+            <a key={p} href={href(p)} aria-current={p === page ? "page" : undefined}>
+              {PAGES[p]}
+            </a>
           ))}
         </nav>
-        <div className="status">
-          <span className={`dot ${health ? "ok" : "down"}`} aria-hidden />
-          {health ? `API v${health.version} · ${health.active_sessions} sessions` : "API offline"}
+        <div className="top-tools">
+          <button className="icon-button" onClick={toggleTheme} aria-label={`Switch to the ${theme === "dark" ? "light" : "dark"} theme`}>
+            <Icon name={theme === "dark" ? "sun" : "moon"} />
+          </button>
+          <Settings health={health} />
+        </div>
+      </header>
+      <main ref={main} tabIndex={-1} id="main" className={`page-${page}`}>
+        {health === null && (
+          <p className="offline" role="alert">
+            <Icon name="warning" /> The Crucible API is not answering. Start it with <code>crucible serve</code>.
+          </p>
+        )}
+        <Suspense fallback={<Loading what="the page" />}>
+          {page === "overview" && <Overview />}
+          {page === "models" && <Models />}
+          {page === "compare" && <Compare params={params} />}
+          {page === "habits" && <Habits />}
+          {page === "runs" && <Runs />}
+          {page === "playground" && <Playground />}
+          {page === "jobs" && <Jobs />}
+        </Suspense>
+      </main>
+    </>
+  );
+}
+
+function Settings({ health }: { health: Health | null | undefined }) {
+  const [key, setKey] = useState(apiKey.get());
+  const box = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      const outside = e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node);
+      if (outside && box.current) box.current.open = false;
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, []);
+  return (
+    <details className="settings" ref={box}>
+      <summary className="icon-button" aria-label="Settings">
+        <Icon name="gear" />
+      </summary>
+      <div className="panel">
+        <p>
+          <i className={`status ${health ? "ok" : "down"}`} aria-hidden />
+          {health ? `API online, version ${health.version}` : health === null ? "API offline" : "Checking the API"}
+        </p>
+        <label className="field">
+          <span>API key</span>
           <input
-            className="key"
             type="password"
-            placeholder="API key"
+            autoComplete="off"
             value={key}
             onChange={(e) => {
               setKey(e.target.value);
               apiKey.set(e.target.value);
             }}
           />
-        </div>
-      </header>
-      <main>
-        {tab === "runs" && <Runs />}
-        {tab === "playground" && <Playground />}
-        {tab === "jobs" && <Jobs />}
-      </main>
-    </div>
+        </label>
+        <p className="note">Only needed if the server was started with CRUCIBLE_API_KEY. It is stored in this browser.</p>
+      </div>
+    </details>
   );
 }

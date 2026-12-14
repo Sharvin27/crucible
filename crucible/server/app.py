@@ -3,7 +3,8 @@
 1. Environments-as-a-service: stateful env sessions over HTTP so trainers on any cluster (e.g. NYU HPC) or any
    lab's stack can roll out against our envs without importing our code  (``crucible.envs.remote.RemoteEnv``).
 2. Experiment tracking: runs, metrics, trajectories (+ live WebSocket metric stream for the dashboard).
-3. Job launcher: start eval / PPO / GRPO jobs as subprocesses.
+3. Evaluation results: read-only model comparison and task-by-task pairs over ``results/*.json``.
+4. Job launcher: start eval / PPO / GRPO jobs as subprocesses.
 
 Run:  uvicorn crucible.server.app:app --reload     (or: crucible serve)
 """
@@ -23,10 +24,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, W
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from crucible import __version__
-from crucible.envs.base import Env, list_envs, make
+from crucible.envs.base import Env, describe, list_envs, make
+from crucible.server import local_runs, results
 from crucible.server.db import Job, Metric, Run, TrajectoryRow, make_session_factory
 
 SessionLocal = make_session_factory()
@@ -119,7 +121,7 @@ def get_envs():
     out = []
     for name in list_envs():
         env = make(name)
-        out.append({"name": name, "max_turns": env.max_turns, "doc": (type(env).__doc__ or "").strip().split("\n")[0],
+        out.append({"name": name, "max_turns": env.max_turns, "doc": describe(env),
                     "tools": [t.__dict__ for t in env.tools()] if hasattr(env, "tools") else []})
     return out
 
@@ -189,7 +191,8 @@ def create_run(body: RunCreate, s=Depends(db)):
 
 @app.get("/api/runs")
 def list_runs(s=Depends(db)):
-    return [run_dict(r) for r in s.scalars(select(Run).order_by(Run.id.desc())).all()]
+    last = dict(s.execute(select(Metric.run_id, func.max(Metric.step)).group_by(Metric.run_id)).all())
+    return [{**run_dict(r), "last_step": last.get(r.id)} for r in s.scalars(select(Run).order_by(Run.id.desc())).all()]
 
 
 @app.get("/api/runs/{run_id}")
@@ -264,6 +267,63 @@ async def stream_metrics(ws: WebSocket, run_id: int):
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
         return
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Run folders on this machine
+# ---------------------------------------------------------------------------------------------------------------
+class LocalRunImport(BaseModel):
+    names: List[str] = Field(..., min_length=1, max_length=200)
+
+
+@app.get("/api/local-runs")
+def list_local_runs(s=Depends(db)):
+    return local_runs.list_folders(s)
+
+
+@app.post("/api/local-runs/import", dependencies=[Depends(require_key)])
+def import_local_runs(body: LocalRunImport, s=Depends(db)):
+    folders = local_runs.folders()  # names are looked up here, never joined into a path
+    for name in body.names:
+        if name not in folders:
+            raise HTTPException(404, f"no run folder named {name!r}")
+    runs = [local_runs.import_run(s, name, folders[name]) for name in body.names]
+    return [run_dict(r) for r in runs if r is not None]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Evaluation results (read-only)
+# ---------------------------------------------------------------------------------------------------------------
+def _read_results(read, *args):
+    try:
+        return read(*args)
+    except results.NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/results")
+def get_results():
+    return results.overview()
+
+
+@app.get("/api/habits")
+def get_habits():
+    """Slow the first time (it audits two training sets), then cached."""
+    from crucible.server import habits
+
+    return habits.overview()
+
+
+@app.get("/api/results/pairs")
+def get_result_pairs(a: str, b: str):
+    return _read_results(results.pairs, a, b)
+
+
+@app.get("/api/results/pairs/{env}/{difficulty}/{seed}")
+def get_result_pair(env: str, difficulty: int, seed: int, a: str, b: str):
+    return _read_results(results.pair, a, b, env, difficulty, seed)
 
 
 # ---------------------------------------------------------------------------------------------------------------
