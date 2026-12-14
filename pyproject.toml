@@ -31,7 +31,8 @@ server = [
   "sqlalchemy>=2.0",
 ]
 tracking = ["wandb>=0.17"]
-dev = ["pytest>=8.0", "ruff>=0.5"]
+sql = ["sqlglot>=26"]
+dev = ["pytest>=8.0", "ruff>=0.5", "sqlglot>=26"]
 
 [project.scripts]
 crucible = "crucible.cli:main"

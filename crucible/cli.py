@@ -84,6 +84,18 @@ def cmd_audit(a):
     return 1 if any(r.status == "fail" for r in reports) else 0
 
 
+def cmd_audit_sql(a):
+    from crucible.audit.text2sql import audit_dataset, render, write_tasks
+
+    report = audit_dataset(a.questions, a.databases, tries=a.tries, workers=a.workers, limit=a.limit)
+    print(render(report["summary"]))
+    if a.out:
+        write_tasks(report, a.out)
+    if a.json:
+        with open(a.json, "w", encoding="utf-8") as f:
+            json.dump(report["summary"], f, indent=2)
+
+
 def cmd_diagnose(a):
     from crucible.audit.diagnose import diagnose_file, render, to_dict
 
@@ -210,6 +222,16 @@ def main(argv=None):
     s.add_argument("--skip", nargs="*", default=[], help="names of checks to leave out")
     s.add_argument("--json", help="also write the report to this file")
     s.set_defaults(fn=cmd_audit)
+
+    s = sub.add_parser("audit-sql", help="audit and repair a text-to-SQL dataset in Spider or BIRD format")
+    s.add_argument("--questions", nargs="+", required=True, help="JSON lists with db_id, question and query (or SQL)")
+    s.add_argument("--databases", required=True, help="folder with <db_id>/<db_id>.sqlite")
+    s.add_argument("--out", help="write the questions with findings and patches to this JSONL file")
+    s.add_argument("--json", help="write the summary to this file")
+    s.add_argument("--tries", type=int, default=60, help="random edits per question")
+    s.add_argument("--workers", type=int, default=4)
+    s.add_argument("--limit", type=int, default=0, help="only the first questions, for a quick look")
+    s.set_defaults(fn=cmd_audit_sql)
 
     s = sub.add_parser("diagnose", help="match a model's wrong answers with known wrong methods")
     s.add_argument("results", nargs="+", help="files written by `crucible eval`")

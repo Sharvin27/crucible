@@ -250,5 +250,5 @@ def list_envs() -> List[str]:
 def _ensure_builtin() -> None:
     # Import side effects register the built-in environments.
     from crucible.envs import code_env, market_env, math_env, sql_env  # noqa: F401
-    if os.environ.get("CRUCIBLE_BIRD_DIR"):  # an outside benchmark that has to be downloaded first
-        from crucible.envs import bird_env  # noqa: F401
+    if os.environ.get("CRUCIBLE_SQL_DIR"):  # Spider and BIRD have to be downloaded first
+        from crucible.envs import public_sql  # noqa: F401
