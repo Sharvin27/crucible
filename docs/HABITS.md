@@ -1,0 +1,92 @@
+# Habits: what a correct grader can still teach
+
+Short version: our SQL grader marks every answer correctly. Even so, two of our four reinforcement learning runs at 2B
+came out much worse on one question type than the model they started from. The training tasks never contained a case
+where the shortcut those models use gives a wrong answer. `crucible audit` now looks for that before training, and
+`sql_fixed` is the repaired training set. Whether the repair prevents the problem is not tested yet (see "The experiment").
+
+## What happened
+
+Held-out question type (71 of the 200 SQL test tasks): *How many different orders contain at least one 'toys' product?*
+The right query needs `COUNT(DISTINCT order_id)`, because an order can contain two toys.
+
+| Model | Correct, one try | Wrong answers equal to the count without `DISTINCT` | Attempts with that mistake, 8 tries per task |
+|---|---|---|---|
+| 2B SFT (start of all RL runs but one) | 71 of 71 | - | 59 of 568 |
+| 2B SFT + GRPO, seed 0, step 38 | 71 of 71 | - | 14 of 568 |
+| 2B SFT + GRPO, seed 1 | 26 of 71 | 45 of 45 | 290 of 568 |
+| 2B SFT + Dr. GRPO | 28 of 71 | 43 of 43 | 243 of 568 |
+| 2B GRPO without SFT | 70 of 71 | 0 of 1 | 34 of 568 |
+
+Training asks for `DISTINCT` only in questions that contain the word "distinct". A policy that has learned "write
+DISTINCT when the question says so" therefore solves every training task. Out of 600 sampled training tasks, the number
+that punish this habit is zero. On the test it costs 33 points at difficulty 2.
+
+Because the reward cannot tell the two policies apart, it depends on chance which one a run ends up with. That fits the
+large difference between seeds (100% and 77.5% on the same SQL test), but it is an explanation, not a proof.
+
+The 9B model makes another mistake: it searches for 'garden' in the product *name*, gets 0 and answers 0 (17 of 17 wrong
+answers, before and after GRPO). Training does punish that habit, on 28.5% of the tasks, so the audit does **not** explain
+this one.
+
+## The method
+
+1. **Write down wrong methods.** An environment can define `habits()`: for the current task, the answer that each wrong
+   method would give. For SQL these are edits of the reference query (`habit_queries` in `crucible/envs/sql_env.py`).
+2. **Run them over the training tasks, without a model.** `crucible audit sql` reports every habit that (almost) no
+   training task punishes, and what it costs on the test.
+3. **Repair the tasks.** `sql_fixed` adds question types that need `DISTINCT` without saying so and redraws each task until
+   every habit that applies to it gives a wrong answer. The test split is the same as before.
+4. **Name the mistakes of a trained model.** `crucible diagnose results/x.json` compares each wrong answer with the answer
+   of each habit on the same task.
+
+| Habit | Punished by `sql` | Punished by `sql_fixed` | Cost on the test |
+|---|---|---|---|
+| uses DISTINCT only when the question says 'distinct' | **0%** | 43.0% | 33 points |
+| never uses DISTINCT | 10.0% | 47.2% | 33 points |
+| counts rows instead of adding up amounts | 14.0% | 10.8% | 63 points |
+| forgets the filter on order status | 23.5% | 14.8% | 24 points |
+| searches for a category in the product name | 28.5% | 25.2% | 35 points |
+
+## The experiment
+
+Written down before running it. Script: `hpc/habits_experiment.sh`, about 7 GPU hours of training plus evaluations.
+
+- Two arms that differ in one word of the config: `sql` (`grpo_qwen35_2b.yaml`) and `sql_fixed`
+  (`grpo_qwen35_2b_fixed.yaml`). Same SFT adapter, same 38 steps, seeds 0, 1 and 2 in each arm. All six runs are new: the
+  runs above used an older task sampler.
+- **Main measure:** share of attempts with the missing-`DISTINCT` mistake on the "different orders" questions, 8 tries per
+  task, from `crucible diagnose`.
+- **Prediction:** below 5% for every seed of the repaired arm; at least one seed above 20% in the original arm.
+- **Would count against the idea:** a repaired seed above 20%, or no original seed above 20% (then the difference between
+  the old runs was something else).
+- Also reported: SQL success, and code and math success, which should not change.
+
+Three seeds per arm can show a large effect and nothing finer.
+
+## Limits
+
+- The list of habits was written **after** reading the models' mistakes. So far it explains results. It has not predicted any.
+- A habit has to be written by a person. A wrong method nobody thought of is not found.
+- One environment, two model sizes of one model family.
+- A match in `diagnose` means the same number, not proof of the same reasoning.
+
+## Related work
+
+We looked at the closest papers we could find in December 2026. The list is not a full survey.
+
+- [Before the Model Learns the Bug: Fuzzing RLVR Verifiers](https://arxiv.org/abs/2606.01066) tests *graders* with
+  adversarial answers before training. It looks for graders that accept wrong answers and does not train a language model.
+- [Auditing Reward Hackability in Code RL Training Environments](https://arxiv.org/abs/2606.16062) finds test suites that
+  accept wrong patches. It names training on repaired against broken tasks as future work.
+- [LLMs Gaming Verifiers](https://arxiv.org/abs/2604.15149) trains a 7B model against a grader that accepts shortcuts and
+  repairs the grader.
+- [Shortcuts and Boundaries](https://arxiv.org/abs/2611.12865) is closest in spirit: the grader is sound and the reward
+  leaves out a requirement. It changes the reward, and we found no check of the training tasks before training.
+- [Wrong the Same Way](https://arxiv.org/abs/2611.13218) compares patched and original graders over several seeds, with a
+  very small transformer.
+- [Semantic Evaluation for Text-to-SQL with Distilled Test Suites](https://arxiv.org/abs/2010.02840) is the root of the
+  idea for evaluation: wrong SQL can give the right result on one database, so choose databases that tell them apart.
+
+What we did not find in any of them: run known wrong *methods* over the *training tasks* of a correct grader, report the
+ones that are never punished, add tasks that punish them, and train on both versions.

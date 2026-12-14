@@ -30,13 +30,18 @@ sequence, and observation tokens are computed as the chat-template delta between
 sampled ones, which silently makes "on-policy" RL off-policy.
 
 **Deterministic, procedurally generated envs.** A task is a pure function of `(seed, split, difficulty)`. The train
-split is unbounded, so the policy does not memorise tasks. The test split uses a seed offset, which keeps it disjoint.
-Runs are reproducible, which helps debugging and gives honest held-out numbers.
+split is unbounded, so the policy does not memorise tasks. The test split uses other seeds and, for SQL, code and the hard
+math problems, other question types and functions. Runs are reproducible, which helps debugging.
 
 **Verifiable rewards plus hacking detection.** Rewards come from execution, never from an LLM judge. The code env
-grades on hidden tests. The sandbox prints results behind a per-episode nonce, so model code cannot forge them.
+grades on hidden tests. Model code can read and change everything in the process it runs in, so that process only gets the
+expressions to evaluate. The expected values stay in the parent, which does the comparison.
 AST checks flag forbidden imports, special-casing of test inputs, hard-coded outputs and `__eq__` overrides.
 `rollout/hack_rate` is a first-class training metric.
+
+**Audit before training.** `crucible audit` plays scripted junk, cheats and wrong methods against an environment. A grader
+that is right on every task is not enough: the set of tasks must also punish the wrong methods. See
+[`HABITS.md`](HABITS.md) and [`AUDIT.md`](AUDIT.md).
 
 **LoRA as a free reference model.** With LoRA, `model.disable_adapter()` gives the frozen base policy for the KL
 term. You don't need a second copy of the model in GPU memory.
