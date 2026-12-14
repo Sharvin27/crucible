@@ -60,7 +60,9 @@ How far to trust this:
 
 - One training run per row, two for 2B SFT + GRPO. Those two differ by 22 points on greedy SQL, so a gap of a few points
   between two single runs (GRPO against Dr. GRPO, for example) means nothing yet.
-- With 200 tasks, one score has a 95% interval of up to 7 points either way.
+- With 200 tasks, one greedy score has a 95% interval of up to 7 points either way. The means over 8 tries are tighter:
+  2B SFT 68.2-71.8, GRPO 81.2-84.9 (seed 0) and 77.2-81.4 (seed 1); 9B SFT 77.9-81.9, GRPO 85.0-88.6. These intervals come
+  from resampling the test tasks. They do not cover the difference between training runs.
 - Seed 0 is the checkpoint at step 38 of a longer run. It was stopped at step 51 because the 64-task score fell from 81.2
   (step 25) to 77.7 (step 50): the sampler had moved to the market tasks, where nothing more could be learned. The sampler
   now limits each environment to twice its configured share. The 9B run used that limit, the 2B runs did not.

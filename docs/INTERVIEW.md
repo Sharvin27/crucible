@@ -52,7 +52,7 @@ fine-tuning, NCCL weight sync, microVM sandboxes. See `ARCHITECTURE.md`.
 
 **What failed?**
 - The curriculum weights tasks by `p(1-p)`. Once the other environments were solved, it moved to the market tasks, which stay
-  near 50% because they are mostly luck. Entropy fell from 0.24 to 0.025 and the score dropped. Now each environment is
+  near 50% because they are mostly luck. Entropy fell from about 0.23 to 0.02 and the score dropped. Now each environment is
   limited to twice its configured share.
 - Two seeds of the same config gave 100% and 77.5% on SQL. One run per variant is not enough to rank GRPO and Dr. GRPO.
 - I first explained the 9B's SQL mistakes with the missing DISTINCT, without checking. They have another cause: it looks for
