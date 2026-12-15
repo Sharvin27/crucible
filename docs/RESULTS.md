@@ -86,6 +86,10 @@ How far to trust this:
 - **Repaired tasks (3 seeds per arm, December 15):** the habit appeared in 170 of 1,560 relevant attempts after training on
   the original tasks and in none after training on `sql_fixed`; SQL 95.7% against 99.8%, other environments unchanged
   within the spread between seeds. Table: [HABITS.md](HABITS.md#result-15-december-2026).
+- **Patched Spider (3 seeds per arm, December 15):** on repaired Spider test questions, answers equal to a wrong method's
+  fell from 242 to 192 of 4,800. Every original seed was above every repaired seed, as predicted. Spider success went
+  from 68.9% to 74.5% (8 tries) and BIRD from 33.2% to 35.1%, within the spread between seeds. As a share of failed
+  attempts the arms overlap. Table: [HABITS.md](HABITS.md#result-of-the-spider-experiment-15-december-2026).
 
 Hardware: one A100 40 GB per 2B run (about 1.1 hours), two for the 9B run (2 hours; trainer on one, vLLM on the other).
 

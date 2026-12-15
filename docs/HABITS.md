@@ -3,7 +3,8 @@
 Short version: our SQL grader marks every answer correctly. Even so, two of our four reinforcement learning runs at 2B
 came out much worse on one question type than the model they started from. The training tasks never contained a case
 where the shortcut those models use gives a wrong answer. `crucible audit` now looks for that before training, and
-`sql_fixed` is the repaired training set. Whether the repair prevents the problem is not tested yet (see "The experiment").
+`sql_fixed` is the repaired training set. In a test with three seeds per arm, no run trained on it used the shortcut
+(see "Result"). A second test on Spider is weaker (see "Result of the Spider experiment").
 
 ## What happened
 
@@ -115,10 +116,50 @@ Written down on 15 December 2026, before running it. Same script with `DATA=spid
 This prediction is less safe than the first one. Only 17% of the training questions are patched, against all of the
 "different orders" questions in `sql_fixed`, so the effect may be too small for three seeds to show.
 
+## Result of the Spider experiment (15 December 2026)
+
+Six runs on two A100s at NYU, about 3.5 hours. On the cluster 394 training questions were patched, not 395: its SQLite
+(3.54.1) gives one answer differently from the one the audit was first run with (3.40.1). The wrong-method counts were
+computed afterwards on a separate machine from the saved answers. For seed 0 they match the counts from the cluster
+exactly.
+
+Spider test: 200 repaired questions, 8 tries each (1,600 attempts).
+
+| Run | Answer equals a wrong method's | Failed attempts | Spider success | BIRD success |
+|---|---|---|---|---|
+| original, seed 0 | 81 (5.1%) | 502 | 68.6 | 32.0 |
+| original, seed 1 | 82 (5.1%) | 447 | 72.1 | 35.8 |
+| original, seed 2 | 79 (4.9%) | 542 | 66.1 | 31.8 |
+| repaired, seed 0 | 71 (4.4%) | 446 | 72.1 | 34.6 |
+| repaired, seed 1 | 48 (3.0%) | 362 | 77.4 | 39.1 |
+| repaired, seed 2 | 73 (4.6%) | 414 | 74.1 | 31.7 |
+| **mean, original** | **242 of 4,800** | | 68.9 | 33.2 |
+| **mean, repaired** | **192 of 4,800** | | 74.5 | 35.1 |
+
+Success in % over the 8 sampled tries. With one greedy try, Spider success is 66.0, 73.5 and 64.5 (original) against
+73.5, 78.5 and 74.5 (repaired).
+
+- **The prediction held, narrowly.** All three original seeds (79–82) are above all three repaired seeds (48–73). The
+  smallest gap is 6 attempts out of 1,600.
+- **It may only reflect fewer mistakes overall.** As a share of *failed* attempts, the arms overlap: 14.6–18.3% original,
+  13.3–17.6% repaired. The repaired runs make fewer mistakes of every kind, not clearly fewer of the eleven listed.
+- **Spider success went up 5.6 points** on average, and every repaired seed scores at least as well as every
+  original seed (seed 0 repaired and seed 1 original tie at 72.1). The test is graded on repaired databases, so part of this is the
+  test punishing what the original training paid.
+- **BIRD did not clearly change:** 35.1% against 33.2%, smaller than the spread between seeds (31.7–39.1). As predicted.
+- No single wrong method stands out. The most common are counting rows instead of adding up, forgetting a condition,
+  JOIN for LEFT JOIN, and sorting the wrong way; each is at most 24 attempts in a run.
+- BIRD wrong-method counts are not reported: the cluster and the second machine disagree on them. The Spider counts agree.
+
+Compared with the first experiment, this one is much weaker. There, one habit went from 170 attempts to 0. Here, the
+measure moved by about a fifth, and it moved with success. Patching 17% of the training questions reduces wrong
+answers in general. Three seeds cannot show that it removes particular habits.
+
 ## Limits
 
 - The list of habits was written **after** reading the mistakes of earlier runs. The experiment above tested one written
-  prediction about one habit. The Spider experiment is the second written prediction.
+  prediction about one habit. The Spider experiment is the second written prediction. It held, but by a margin that
+  fewer mistakes overall would also explain.
 - A habit has to be written by a person. A wrong method nobody thought of is not found.
 - One environment, two model sizes of one model family.
 - A match in `diagnose` means the same number, not proof of the same reasoning.

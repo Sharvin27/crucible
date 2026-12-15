@@ -46,6 +46,12 @@ right answer is empty for 4% of the main Spider train questions and for 84% of t
 query that finds nothing earns full reward there. Each paid question gets
 a small database patch that makes the wrong method fail. Details, the BIRD numbers and the prior work: [`docs/PUBLIC_SQL.md`](docs/PUBLIC_SQL.md).
 
+We trained three seeds on Spider as shipped and three on the patched Spider, with a written prediction. On repaired Spider
+test questions, answers equal to a wrong method's fell from 242 to 192 of 4,800 attempts. Every seed trained on the
+original data had more than any seed trained on the repaired data. Spider success rose from 68.9% to 74.5%. BIRD did not
+clearly change (33.2% against 35.1%). The arms do not differ in the share of *mistakes* that match a wrong method, so the
+patches may just reduce mistakes in general: [`docs/HABITS.md`](docs/HABITS.md#result-of-the-spider-experiment-15-december-2026).
+
 ## Why this project
 
 As of 2025-26, labs improve agents mostly with **reinforcement learning on verifiable environments**. The environments
