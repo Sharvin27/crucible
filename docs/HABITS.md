@@ -96,10 +96,29 @@ Success in % over the 8 sampled tries.
 What this does not show: that the same holds for other habits, other environments or larger models; three seeds per arm
 cannot measure an effect much smaller than this one. Raw results are on NYU scratch under `crucible_habits/results`.
 
+## Second experiment: Spider
+
+Written down on 15 December 2026, before running it. Same script with `DATA=spider`; the data comes from
+`hpc/spider_prep.sh` (see [PUBLIC_SQL.md](PUBLIC_SQL.md)).
+
+- Two arms: `spider` (Spider train questions on the databases as shipped) and `spider_fixed` (the same 2,388 questions;
+  395 of them on a patched database). Same SFT adapter as above, which never saw Spider; 38 steps; seeds 0, 1 and 2.
+- Both arms are tested on 200 repaired Spider test questions (`spider_fixed`, test split) and on 200 BIRD dev questions,
+  8 tries per question.
+- **Main measure:** share of attempts on the Spider test questions whose answer is the value one of the 11 wrong methods
+  gives on that database, from `crucible diagnose`.
+- **Prediction:** all three seeds of the original arm have a higher share than all three seeds of the repaired arm. If the
+  arms did not differ, this order would come up 1 time in 20.
+- **Would count against the idea:** any repaired seed at or above any original seed.
+- Also reported: Spider and BIRD success. BIRD success should not differ between arms by more than the seed spread.
+
+This prediction is less safe than the first one. Only 17% of the training questions are patched, against all of the
+"different orders" questions in `sql_fixed`, so the effect may be too small for three seeds to show.
+
 ## Limits
 
 - The list of habits was written **after** reading the mistakes of earlier runs. The experiment above tested one written
-  prediction about one habit; that is the only prediction so far.
+  prediction about one habit. The Spider experiment is the second written prediction.
 - A habit has to be written by a person. A wrong method nobody thought of is not found.
 - One environment, two model sizes of one model family.
 - A match in `diagnose` means the same number, not proof of the same reasoning.
