@@ -80,6 +80,25 @@ def test_patches_replay_on_the_shipped_file_and_never_change_it(data, tmp_path):
     assert (folder / "shops/shops.sqlite").read_bytes() == before
 
 
+def test_patches_never_break_a_foreign_key():
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    conn.executescript("""CREATE TABLE exam (a INTEGER, b INTEGER, PRIMARY KEY (a, b));
+        CREATE TABLE answer (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, ok INTEGER, FOREIGN KEY (a, b) REFERENCES exam (a, b));
+        CREATE TABLE note (id INTEGER PRIMARY KEY, answer INTEGER REFERENCES answer);
+        INSERT INTO exam VALUES (1, 1), (2, 2), (3, 3); INSERT INTO answer VALUES (1, 1, 1, 5), (2, 2, 2, 7), (3, 3, 3, 9);
+        INSERT INTO note VALUES (1, 1), (2, 2), (3, 3);""")
+    editor = t.Editor(conn)
+    for i in range(12):
+        item = {"id": i, "db": "x", "question": "How many answers have more than 6?", "sql": "SELECT COUNT(*) FROM answer WHERE ok > 6"}
+        result = t.audit_question(conn, editor, item, tries=80)
+        assert result.patch
+        conn.execute("BEGIN")
+        for statement in result.patch:
+            conn.execute(statement)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        conn.execute("ROLLBACK")
+
+
 def seed_of(env, question):
     return next(s for s in range(20) if env.reset(seed=s, split="test").startswith(question))
 

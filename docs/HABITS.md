@@ -85,8 +85,17 @@ We looked at the closest papers we could find in December 2026. The list is not 
   leaves out a requirement. It changes the reward, and we found no check of the training tasks before training.
 - [Wrong the Same Way](https://arxiv.org/abs/2611.13218) compares patched and original graders over several seeds, with a
   very small transformer.
-- [Semantic Evaluation for Text-to-SQL with Distilled Test Suites](https://arxiv.org/abs/2010.02840) is the root of the
-  idea for evaluation: wrong SQL can give the right result on one database, so choose databases that tell them apart.
+- [Semantic Evaluation for Text-to-SQL with Distilled Test Suites](https://aclanthology.org/2020.emnlp-main.29) (EMNLP
+  2020) is the root of the idea for evaluation: wrong SQL can give the right result on one database, so choose databases
+  that tell them apart.
+- [Single-Database Rewards Are Hackable](https://arxiv.org/abs/2611.34363) (preprint) is the closest for SQL. It shows
+  that rewards from one database pay wrong queries, measures this per kind of wrong query on a synthetic schema, and
+  trains with a reward that grades on hidden edited databases. It changes the reward, not the tasks, and does not look at
+  the wording of questions or at public training data.
+- [Human-Level Text-to-SQL via RL on Verified Data](https://arxiv.org/abs/2603.20004) (preprint) repairs wrong reference
+  answers in 2.5k BIRD train questions and trains on the repaired set. A wrong reference is a broken grader; our habits
+  appear with a correct one.
 
 What we did not find in any of them: run known wrong *methods* over the *training tasks* of a correct grader, report the
-ones that are never punished, add tasks that punish them, and train on both versions.
+ones that are never punished, including those tied to the wording of a question, add tasks that punish them, and train on
+both versions. [PUBLIC_SQL.md](PUBLIC_SQL.md) applies the same audit to Spider and BIRD.

@@ -33,6 +33,13 @@ The same audit found five ways to cheat our own code grader (fixed; no model had
 prevents the habit is the next experiment: the prediction is written down in [`docs/HABITS.md`](docs/HABITS.md) together with
 the related work and the limits.
 
+**Public data has the same problem.** `crucible audit-sql` plays eleven wrong SQL methods over every question of Spider and
+BIRD dev. On the shipped databases, 32% of Spider train questions pay at least one wrong method that a valid database would
+punish. A boundary mistake (`>` for `>=`) is paid in 47% of the cases where it matters, a missing `DISTINCT` in 27%. The
+right answer is empty for 4% of the main Spider train questions and for 84% of the 1,659 extra ones (`train_others`), so a
+query that finds nothing earns full reward there. Each paid question gets
+a small database patch that makes the wrong method fail. Details, the BIRD numbers and the prior work: [`docs/PUBLIC_SQL.md`](docs/PUBLIC_SQL.md).
+
 ## Why this project
 
 As of 2025-26, labs improve agents mostly with **reinforcement learning on verifiable environments**. The environments

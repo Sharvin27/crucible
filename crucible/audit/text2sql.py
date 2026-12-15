@@ -238,11 +238,25 @@ class Editor:
             links = {r[3].lower() for r in conn.execute(f"PRAGMA foreign_key_list({q(name)})")}
             self.schema[name.lower()] = {"name": name, "cols": [c[1] for c in cols], "pk": [c[1] for c in cols if c[5]],
                                          "fixed": links | {c[1].lower() for c in cols if c[5]}, "links": links,
-                                         "required": {c[1].lower() for c in cols if c[3]}}
+                                         "required": {c[1].lower() for c in cols if c[3]}, "children": set()}
         for info in list(self.schema.values()):  # a column that others point to must keep its values
             for r in conn.execute(f"PRAGMA foreign_key_list({q(info['name'])})"):
-                if r[4] and r[2].lower() in self.schema:
-                    self.schema[r[2].lower()]["fixed"].add(r[4].lower())
+                parent = self.schema.get(r[2].lower())
+                if parent:
+                    parent["children"].add(info["name"].lower())
+                    parent["fixed"] |= {r[4].lower()} if r[4] else {c.lower() for c in parent["pk"]}  # no column: its key
+
+    def broken_links(self, tables: List[str]) -> int:
+        """Rows that violate a declared foreign key. Some shipped databases already have thousands, so compare with before."""
+        total, scope = 0, set(tables)
+        for t in tables:  # changing a row can also strand the rows of other tables that point to it
+            scope |= self.schema[t]["children"]
+        for t in sorted(scope):
+            try:
+                total += len(self.conn.execute(f"PRAGMA foreign_key_check({q(self.schema[t]['name'])})").fetchall())
+            except sqlite3.Error:  # the declaration itself is wrong, so it cannot be checked
+                continue
+        return total
 
     def literal(self, value: Any) -> str:
         return self.conn.execute("SELECT quote(?)", (value,)).fetchone()[0]
@@ -381,6 +395,7 @@ def _repair(conn, editor, item, out: Result, ordered, tries, rng) -> None:
     queries = [f for f in out.findings if f.status != "slow"]
     caught = {f.sql for f in queries if f.status == "punished"}
     target, used = editor.target(item["sql"]), Counter()
+    broken = editor.broken_links(target[0])
     conn.execute("BEGIN")
     try:
         for _ in range(tries):
@@ -398,6 +413,8 @@ def _repair(conn, editor, item, out: Result, ordered, tries, rng) -> None:
                 gold = run(conn, item["sql"], used=used) if steps else []
                 now = {f.sql for f in queries if pays(conn, gold, f.sql, ordered, used=used) is False}
                 useful = bool(gold) and any(v is not None for r in gold for v in r) and now > caught
+                # edits reuse existing key values, but two columns can form one key, and shipped rows can be invalid already
+                useful = useful and editor.broken_links(target[0]) <= broken
             except (sqlite3.Error, Slow):
                 useful = False
             if useful:
