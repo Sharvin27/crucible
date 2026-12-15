@@ -64,9 +64,42 @@ Written down before running it. Script: `hpc/habits_experiment.sh`, about 7 GPU 
 
 Three seeds per arm can show a large effect and nothing finer.
 
+## Result (15 December 2026)
+
+Six runs on two A100s at NYU, about four hours. Test: 200 held-out tasks per environment, 8 sampled tries each
+(1,600 attempts), plus one greedy try. The habit is counted on the 520 SQL attempts where it gives a wrong answer.
+
+| Run | Habit (of 520) | SQL | Code | Math | Market |
+|---|---|---|---|---|---|
+| original, seed 0 | 8 (1.5%) | 99.2 | 82.2 | 99.6 | 58.4 |
+| original, seed 1 | **118 (22.7%)** | 92.1 | 76.8 | 99.7 | 58.1 |
+| original, seed 2 | 44 (8.5%) | 95.7 | 66.1 | 98.6 | 58.5 |
+| repaired, seed 0 | 0 | 99.7 | 75.4 | 99.9 | 56.4 |
+| repaired, seed 1 | 0 | 99.8 | 72.9 | 99.3 | 58.4 |
+| repaired, seed 2 | 0 | 99.8 | 73.4 | 99.6 | 57.8 |
+| **mean, original** | **170 of 1,560** | 95.7 | 75.0 | 99.3 | 58.3 |
+| **mean, repaired** | **0 of 1,560** | 99.8 | 73.9 | 99.6 | 57.5 |
+
+Success in % over the 8 sampled tries.
+
+- **The prediction held.** Every repaired seed is below 5% (all three at 0). One original seed is above 20% (22.7%).
+- **Stronger than predicted:** all three original seeds use the habit to some degree. In seed 1 it is 118 of its 126
+  SQL mistakes. No repaired run used it once.
+- **SQL:** 95.7% to 99.8% on average. Every SQL mistake the repaired runs made was a missing answer or unexplained,
+  not a known habit.
+- **Code, math and market did not clearly change.** Code differs by 1.1 points on average, while the original seeds
+  alone range from 66 to 82. After seeds 0 and 1, code looked 4 to 7 points worse with repaired tasks. Seed 2 did not
+  confirm it.
+- **The habit shows in sampled answers.** With greedy decoding all six runs answer 99.5–100% of the SQL tasks
+  correctly. Training samples, so sampled answers are what reinforcement learning shapes.
+
+What this does not show: that the same holds for other habits, other environments or larger models; three seeds per arm
+cannot measure an effect much smaller than this one. Raw results are on NYU scratch under `crucible_habits/results`.
+
 ## Limits
 
-- The list of habits was written **after** reading the models' mistakes. So far it explains results. It has not predicted any.
+- The list of habits was written **after** reading the mistakes of earlier runs. The experiment above tested one written
+  prediction about one habit; that is the only prediction so far.
 - A habit has to be written by a person. A wrong method nobody thought of is not found.
 - One environment, two model sizes of one model family.
 - A match in `diagnose` means the same number, not proof of the same reasoning.

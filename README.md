@@ -29,9 +29,15 @@ crucible diagnose results/eval.json    # names the wrong method behind a model's
 |---|---|---|
 | uses DISTINCT only when the question says 'distinct' | **0%** | 43% |
 
-The same audit found five ways to cheat our own code grader (fixed; no model had used them). Whether training on `sql_fixed`
-prevents the habit is the next experiment: the prediction is written down in [`docs/HABITS.md`](docs/HABITS.md) together with
-the related work and the limits.
+We wrote the prediction down, then trained three seeds on each task set (Qwen3.5-2B, same start, 38 GRPO steps):
+
+| Trained on | Attempts with the habit, where it gives a wrong answer | SQL success |
+|---|---|---|
+| `sql` (original tasks) | 170 of 1,560 (seeds: 1.5%, 22.7%, 8.5%) | 95.7% |
+| `sql_fixed` (repaired) | **0 of 1,560** (all seeds) | 99.8% |
+
+Code, math and market did not clearly change. Details and limits: [`docs/HABITS.md`](docs/HABITS.md). The same audit found
+five ways to cheat our own code grader (fixed; no model had used them).
 
 **Public data has the same problem.** `crucible audit-sql` plays eleven wrong SQL methods over every question of Spider and
 BIRD dev. On the shipped databases, 32% of Spider train questions pay at least one wrong method that a valid database would

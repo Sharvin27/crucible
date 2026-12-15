@@ -83,6 +83,9 @@ How far to trust this:
 - SQL, code: test question types and functions never occur in training. Math and market at difficulty 1-3: other numbers,
   same kinds of question.
 - Why SQL went down in two runs: [HABITS.md](HABITS.md).
+- **Repaired tasks (3 seeds per arm, December 15):** the habit appeared in 170 of 1,560 relevant attempts after training on
+  the original tasks and in none after training on `sql_fixed`; SQL 95.7% against 99.8%, other environments unchanged
+  within the spread between seeds. Table: [HABITS.md](HABITS.md#result-15-december-2026).
 
 Hardware: one A100 40 GB per 2B run (about 1.1 hours), two for the 9B run (2 hours; trainer on one, vLLM on the other).
 
@@ -90,7 +93,6 @@ Hardware: one A100 40 GB per 2B run (about 1.1 hours), two for the 9B run (2 hou
 
 | Ablation | Config | Question |
 |---|---|---|
-| **Repaired SQL tasks** | `hpc/habits_experiment.sh` | Does GRPO stop keeping the DISTINCT habit? Prediction in [HABITS.md](HABITS.md) |
 | Harder tasks | `--set difficulties=[2,3,4,5] max_new_tokens=1024` | The 9B solved almost all training tasks of difficulty 1-3 by step 38 |
 | More seeds for Dr. GRPO and 9B GRPO | `--set seed=1` | Are the differences above larger than the spread between seeds? |
 | Clip-higher 0.28 vs 0.2 | `--set clip_high=0.2` | Does entropy collapse sooner? (watch `train/entropy`) |
