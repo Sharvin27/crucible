@@ -27,6 +27,7 @@ class EnvDiagnosis:
     habits: Counter = field(default_factory=Counter)  # habit -> failed attempts it explains
     affected: Counter = field(default_factory=Counter)  # habit -> attempts on tasks where it gives a wrong answer
     examples: Dict[str, int] = field(default_factory=dict)  # habit -> task seed
+    skipped: int = 0  # attempts whose recorded right answer differs from this machine's task: other data, other task
 
     @property
     def unexplained(self) -> int:
@@ -49,6 +50,11 @@ def diagnose(results: Dict[str, Any]) -> List[EnvDiagnosis]:
             continue
         env, d = envs[name], out.setdefault(name, EnvDiagnosis(name))
         env.reset(seed=seed, split=split, difficulty=difficulty)
+        # The same seed can be another task when the data was built elsewhere (other SQLite, other audit run).
+        recorded = {str(t.get("info", {}).get("gold")) for t in attempts if "gold" in t.get("info", {})}
+        if recorded and getattr(env, "gold", None) is not None and not any(same(g, str(env.gold)) for g in recorded):
+            d.skipped += len(attempts)
+            continue
         # A habit that happens to be right on this task cannot explain a mistake.
         habits = {k: v for k, v in (hook(env, "habits") or {}).items() if not env.grade(v)[1]["success"]}
         for t in attempts:
@@ -87,13 +93,15 @@ def render(path: str, rows: List[EnvDiagnosis]) -> str:
             lines.append(f"    {d.no_answer:>5}  gave no answer")
         if d.unexplained:
             lines.append(f"    {d.unexplained:>5}  no known habit")
+        if d.skipped:
+            lines.append(f"    {d.skipped:>5}  attempts skipped: their task is not the same here (data built elsewhere?)")
     return "\n".join(lines)
 
 
 def to_dict(rows: List[EnvDiagnosis]) -> List[Dict[str, Any]]:
     return [{"env": d.env, "attempts": d.attempts, "failed": d.failed, "no_answer": d.no_answer,
              "habits": dict(d.habits), "affected": dict(d.affected), "examples": d.examples,
-             "unexplained": d.unexplained} for d in rows]
+             "unexplained": d.unexplained, "skipped": d.skipped} for d in rows]
 
 
 def diagnose_file(path: str) -> List[EnvDiagnosis]:

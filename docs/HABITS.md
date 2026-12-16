@@ -120,8 +120,9 @@ This prediction is less safe than the first one. Only 17% of the training questi
 
 Six runs on two A100s at NYU, about 3.5 hours. On the cluster 394 training questions were patched, not 395: its SQLite
 (3.54.1) gives one answer differently from the one the audit was first run with (3.40.1). The wrong-method counts were
-computed afterwards on a separate machine from the saved answers. For seed 0 they match the counts from the cluster
-exactly.
+computed afterwards on a separate machine from the saved answers. There one of the 200 test questions is a different
+question, so `diagnose` skips its attempts (it compares each attempt's recorded right answer with its own). None of
+those attempts matched a wrong method, and for seed 0 the counts equal the cluster's exactly.
 
 Spider test: 200 repaired questions, 8 tries each (1,600 attempts).
 
@@ -149,7 +150,8 @@ Success in % over the 8 sampled tries. With one greedy try, Spider success is 66
 - **BIRD did not clearly change:** 35.1% against 33.2%, smaller than the spread between seeds (31.7–39.1). As predicted.
 - No single wrong method stands out. The most common are counting rows instead of adding up, forgetting a condition,
   JOIN for LEFT JOIN, and sorting the wrong way; each is at most 24 attempts in a run.
-- BIRD wrong-method counts are not reported: the cluster and the second machine disagree on them. The Spider counts agree.
+- BIRD wrong-method counts are not reported for all seeds. The second machine built its BIRD questions in an earlier
+  audit run, and almost none of them are the questions the cluster tested; `diagnose` now notices this and skips them.
 
 Compared with the first experiment, this one is much weaker. There, one habit went from 170 attempts to 0. Here, the
 measure moved by about a fifth, and it moved with success. Patching 17% of the training questions reduces wrong

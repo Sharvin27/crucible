@@ -196,6 +196,18 @@ def test_diagnose_names_the_habit_behind_a_mistake():
     assert d.habits[CUE] == d.failed - 1 > 3
 
 
+def test_diagnose_skips_tasks_that_differ_from_the_recorded_ones():
+    env, trajectories = make("sql"), []
+    for seed in range(4):
+        env.reset(seed=seed, split="test", difficulty=2)
+        gold = env.gold if seed else "not the gold of this task"
+        trajectories.append({"task": {"env": "sql", "seed": seed, "difficulty": 2, "split": "test"},
+                             "messages": [{"role": "assistant", "content": "<answer>-1</answer>"}],
+                             "success": False, "info": {"gold": gold}})
+    d, = diagnose({"trajectories": trajectories})
+    assert d.skipped == 1 and d.attempts == 3
+
+
 def test_cli(tmp_path, capsys):
     out = tmp_path / "r.json"
     common = ["--difficulties", "2", "--tasks", "4", "--skip", "determinism", "robustness"]
